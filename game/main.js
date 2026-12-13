@@ -1,0 +1,683 @@
+// Main tactical game loop, input controller, AI turn sequencer, and deterministic shot staging.
+
+import { CAMPAIGN_STAGES, createBoardGrid, getStageById } from './engine/terrain.js';
+import { createUnitInstance } from './engine/units.js';
+import {
+  computeAttackTargets,
+  computeReachableMoves,
+  getBoardMetrics,
+  getUnitAt,
+  screenToTile,
+  tileKey,
+} from './engine/grid.js';
+import {
+  applyTileEntryHazard,
+  buildTurnOrder,
+  checkBattleOutcome,
+  computeCombatPreview,
+  computeExpeditionScore,
+  createRng,
+  processTurnStartEffects,
+  resolveSkillAction,
+} from './engine/combat.js';
+import { chooseEnemyAction } from './engine/ai.js';
+import {
+  isMuted,
+  playBurnSizzle,
+  playCliffFall,
+  playCoverMiss,
+  playEmberFlask,
+  playImpactHit,
+  playMoveStep,
+  playShieldBash,
+  playTurnChime,
+  playVictoryFanfare,
+  playVoltShot,
+  toggleMute,
+} from './audio/sfx.js';
+import { renderBattlefield } from './ui/board.js';
+import { renderPreviewCard } from './ui/preview.js';
+import { renderHud } from './ui/hud.js';
+
+const ASSET_PATHS = [
+  './assets/bg-sandstone-outpost.webp',
+  './assets/bg-brass-citadel.webp',
+  './assets/unit-warden.webp',
+  './assets/unit-marksman.webp',
+  './assets/unit-alchemist.webp',
+  './assets/enemy-raider.webp',
+  './assets/enemy-arbalest.webp',
+  './assets/enemy-juggernaut.webp',
+];
+
+const canvas = document.getElementById('battle-canvas');
+const ctx = canvas.getContext('2d');
+const previewCardEl = document.getElementById('preview-card');
+const hudRefs = {
+  topBar: document.getElementById('top-bar'),
+  bottomDock: document.getElementById('bottom-dock'),
+  campaignOverlay: document.getElementById('campaign-overlay'),
+  summaryOverlay: document.getElementById('summary-overlay'),
+};
+
+const assets = new Map();
+
+function preloadAssets() {
+  return Promise.all(
+    ASSET_PATHS.map(
+      (src) =>
+        new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            assets.set(src, img);
+            resolve();
+          };
+          img.onerror = () => {
+            assets.set(src, img);
+            resolve();
+          };
+          img.src = src;
+        })
+    )
+  );
+}
+
+const params = new URLSearchParams(window.location.search);
+const shotParam = params.get('shot');
+const seedParam = Number(params.get('seed') || 42);
+
+const state = {
+  screen: 'battle',
+  stage: getStageById('stage-1'),
+  grid: [],
+  units: [],
+  turnOrder: [],
+  activeUnitId: null,
+  selectedSkill: null,
+  reachableMoves: new Map(),
+  attackTargets: null,
+  hoverTile: null,
+  hoverUnit: null,
+  hoverPreview: null,
+  turnNumber: 1,
+  aiBusy: false,
+  muted: isMuted(),
+  unlockedStages: ['stage-1'],
+  clearedStages: [],
+  campaignScore: 0,
+  stats: {
+    turnsTaken: 1,
+    damageDealt: 0,
+    hazardDamage: 0,
+    pushesLanded: 0,
+    shotsFired: 0,
+    shotsHit: 0,
+    shotsMissed: 0,
+    shotsGrazed: 0,
+    enemiesDefeated: 0,
+    score: 0,
+  },
+  vfx: [],
+  callouts: [],
+  rng: createRng(seedParam),
+};
+
+function startStage(stageId, options = {}) {
+  const stage = getStageById(stageId);
+  state.stage = stage;
+  state.screen = options.screen ?? 'battle';
+  state.grid = createBoardGrid(stage);
+  state.units = [
+    ...stage.playerSpawns.map((s, idx) => createUnitInstance(s, `ally-${s.classId}-${idx}`)),
+    ...stage.enemySpawns.map((s, idx) => createUnitInstance(s, `enemy-${s.classId}-${idx}`)),
+  ];
+  state.turnOrder = buildTurnOrder(state.units);
+  state.turnNumber = 1;
+  state.aiBusy = false;
+  state.hoverTile = null;
+  state.hoverUnit = null;
+  state.hoverPreview = null;
+  state.vfx = [];
+  state.callouts = [];
+  state.rng = createRng(seedParam);
+  state.stats = {
+    turnsTaken: 1,
+    damageDealt: 0,
+    hazardDamage: 0,
+    pushesLanded: 0,
+    shotsFired: 0,
+    shotsHit: 0,
+    shotsMissed: 0,
+    shotsGrazed: 0,
+    enemiesDefeated: 0,
+    score: 0,
+  };
+  activateUnit(state.turnOrder[0], false);
+  syncAllUi();
+}
+
+function getActiveUnit() {
+  return state.units.find((u) => u.id === state.activeUnitId && u.alive) ?? null;
+}
+
+function activateUnit(unitId, playAudio = true) {
+  state.activeUnitId = unitId;
+  const unit = getActiveUnit();
+  if (!unit) return;
+
+  unit.hasMoved = false;
+  unit.hasActed = false;
+  const startEvents = processTurnStartEffects(state, unit);
+  emitCombatEvents(startEvents);
+
+  if (!unit.alive) {
+    if (handleOutcomeCheck()) return;
+    advanceToNextTurn();
+    return;
+  }
+
+  const availableSkill = unit.skills.find((s) => !(unit.cooldowns[s.id] > 0)) ?? unit.skills[0];
+  state.selectedSkill = unit.faction === 'player' ? availableSkill : null;
+  recomputeActiveOverlays();
+  if (playAudio) playTurnChime(unit.faction === 'player');
+  syncAllUi();
+
+  if (unit.faction === 'enemy' && state.screen === 'battle' && !shotParam) {
+    runEnemyTurn(unit);
+  }
+}
+
+function recomputeActiveOverlays() {
+  const unit = getActiveUnit();
+  if (!unit || unit.faction !== 'player' || state.aiBusy || state.screen !== 'battle') {
+    state.reachableMoves = new Map();
+    state.attackTargets = null;
+    return;
+  }
+  state.reachableMoves = computeReachableMoves(state.grid, state.units, unit);
+  state.attackTargets = state.selectedSkill && !unit.hasActed
+    ? computeAttackTargets(state.grid, state.units, unit, state.selectedSkill)
+    : null;
+  updateHoverState();
+}
+
+function updateHoverState() {
+  const active = getActiveUnit();
+  if (!state.hoverTile || state.screen !== 'battle') {
+    state.hoverUnit = null;
+    state.hoverPreview = null;
+    return;
+  }
+  const { col, row } = state.hoverTile;
+  state.hoverUnit = getUnitAt(state.units, col, row);
+  const key = tileKey(col, row);
+  if (
+    active &&
+    active.faction === 'player' &&
+    state.selectedSkill &&
+    state.attackTargets &&
+    state.attackTargets.targetableTiles.has(key)
+  ) {
+    state.hoverPreview = computeCombatPreview(state, active, state.selectedSkill, col, row);
+  } else {
+    state.hoverPreview = null;
+  }
+}
+
+function emitCombatEvents(events, sticky = false) {
+  const perTileCount = new Map();
+  for (const ev of events) {
+    const key = tileKey(ev.col, ev.row);
+    const idx = perTileCount.get(key) ?? 0;
+    perTileCount.set(key, idx + 1);
+    state.callouts.push({
+      col: ev.col,
+      row: ev.row,
+      text: ev.text,
+      color: ev.color,
+      offsetY: idx * 27,
+      life: 1.5,
+      maxLife: 1.5,
+      sticky,
+    });
+  }
+}
+
+function addSkillVfx(attacker, skill, targetCol, targetRow, sticky = false) {
+  const life = sticky ? 999 : 0.36;
+  if (skill.id === 'voltaic-shot' || skill.id === 'arc-piercer' || skill.id === 'overcharge-rail') {
+    state.vfx.push({
+      kind: 'beam',
+      fromCol: attacker.col,
+      fromRow: attacker.row,
+      toCol: targetCol,
+      toRow: targetRow,
+      color: '#6ce2ff',
+      width: 4,
+      life,
+    });
+  } else if (skill.id === 'cinder-flask' || skill.id === 'concussive-mortar' || skill.id === 'smelter-vent') {
+    state.vfx.push({ kind: 'ring', col: targetCol, row: targetRow, color: '#ff9638', radius: 46, life });
+  } else {
+    state.vfx.push({ kind: 'ring', col: targetCol, row: targetRow, color: '#ffd166', radius: 36, life });
+  }
+}
+
+function playSkillSound(skill, events) {
+  if (skill.id === 'bulwark-bash' || skill.id === 'piston-slam') playShieldBash();
+  else if (skill.kind === 'ranged' && (skill.id === 'cinder-flask' || skill.id === 'concussive-mortar')) playEmberFlask();
+  else if (skill.kind === 'ranged') playVoltShot();
+  else playImpactHit();
+
+  if (events.some((e) => e.type === 'miss')) playCoverMiss();
+  if (events.some((e) => e.type === 'burn')) playBurnSizzle();
+  if (events.some((e) => e.type === 'chasm')) playCliffFall();
+}
+
+function handleOutcomeCheck() {
+  const outcome = checkBattleOutcome(state.units);
+  if (outcome === 'ongoing') return false;
+  state.screen = outcome;
+  state.hoverTile = null;
+  state.hoverPreview = null;
+  if (outcome === 'victory') {
+    if (!state.clearedStages.includes(state.stage.id)) {
+      state.clearedStages.push(state.stage.id);
+      state.campaignScore += state.stats.score + state.stage.rewardBonus;
+    }
+    const nextStage = CAMPAIGN_STAGES.find((s) => s.number === state.stage.number + 1);
+    if (nextStage && !state.unlockedStages.includes(nextStage.id)) {
+      state.unlockedStages.push(nextStage.id);
+    }
+    playVictoryFanfare();
+  }
+  syncAllUi();
+  return true;
+}
+
+function advanceToNextTurn() {
+  const living = buildTurnOrder(state.units);
+  if (living.length === 0) return;
+
+  const prevOrder = state.turnOrder;
+  const prevIdx = prevOrder.indexOf(state.activeUnitId);
+  let nextId = null;
+
+  for (let i = prevIdx + 1; i < prevOrder.length; i++) {
+    if (living.includes(prevOrder[i])) {
+      nextId = prevOrder[i];
+      break;
+    }
+  }
+
+  if (!nextId) {
+    state.turnNumber += 1;
+    state.stats.turnsTaken = state.turnNumber;
+    state.turnOrder = living;
+    nextId = living[0];
+  } else {
+    state.turnOrder = living;
+  }
+
+  activateUnit(nextId, true);
+}
+
+async function runEnemyTurn(enemy) {
+  state.aiBusy = true;
+  recomputeActiveOverlays();
+  syncAllUi();
+
+  await sleep(360);
+  if (state.screen !== 'battle' || !enemy.alive) {
+    state.aiBusy = false;
+    return;
+  }
+
+  const plan = chooseEnemyAction(state, enemy);
+  if (plan && (plan.moveCol !== enemy.col || plan.moveRow !== enemy.row)) {
+    enemy.facing = plan.moveCol === enemy.col ? enemy.facing : Math.sign(plan.moveCol - enemy.col);
+    enemy.col = plan.moveCol;
+    enemy.row = plan.moveRow;
+    enemy.hasMoved = true;
+    playMoveStep();
+    const hazardEvents = [];
+    applyTileEntryHazard(state, enemy, hazardEvents);
+    emitCombatEvents(hazardEvents);
+    syncAllUi();
+    if (handleOutcomeCheck()) {
+      state.aiBusy = false;
+      return;
+    }
+    await sleep(320);
+  }
+
+  if (enemy.alive && plan?.skill && plan.targetCol !== null) {
+    const { events } = resolveSkillAction(state, enemy, plan.skill, plan.targetCol, plan.targetRow, state.rng);
+    addSkillVfx(enemy, plan.skill, plan.targetCol, plan.targetRow);
+    emitCombatEvents(events);
+    playSkillSound(plan.skill, events);
+    syncAllUi();
+    if (handleOutcomeCheck()) {
+      state.aiBusy = false;
+      return;
+    }
+    await sleep(420);
+  }
+
+  state.aiBusy = false;
+  advanceToNextTurn();
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function syncAllUi() {
+  state.activeUnit = getActiveUnit();
+  state.muted = isMuted();
+  renderHud(hudRefs, state);
+  renderPreviewCard(previewCardEl, state, canvas.width, canvas.height);
+}
+
+function handleCanvasPointerMove(evt) {
+  if (state.screen !== 'battle' || state.aiBusy) return;
+  const rect = canvas.getBoundingClientRect();
+  const px = ((evt.clientX - rect.left) / rect.width) * canvas.width;
+  const py = ((evt.clientY - rect.top) / rect.height) * canvas.height;
+  const metrics = getBoardMetrics(canvas.width, canvas.height);
+  const tile = screenToTile(px, py, metrics);
+  const changed =
+    tile?.col !== state.hoverTile?.col ||
+    tile?.row !== state.hoverTile?.row;
+  if (!changed) return;
+  state.hoverTile = tile;
+  updateHoverState();
+  renderPreviewCard(previewCardEl, state, canvas.width, canvas.height);
+}
+
+function handleCanvasClick(evt) {
+  if (state.screen !== 'battle' || state.aiBusy) return;
+  const active = getActiveUnit();
+  if (!active || active.faction !== 'player') return;
+
+  const rect = canvas.getBoundingClientRect();
+  const px = ((evt.clientX - rect.left) / rect.width) * canvas.width;
+  const py = ((evt.clientY - rect.top) / rect.height) * canvas.height;
+  const tile = screenToTile(px, py, getBoardMetrics(canvas.width, canvas.height));
+  if (!tile) return;
+
+  const key = tileKey(tile.col, tile.row);
+
+  // 1. Confirm Attack / Skill if targetable
+  if (state.selectedSkill && !active.hasActed && state.attackTargets?.targetableTiles.has(key)) {
+    const { events } = resolveSkillAction(state, active, state.selectedSkill, tile.col, tile.row, state.rng);
+    addSkillVfx(active, state.selectedSkill, tile.col, tile.row);
+    emitCombatEvents(events);
+    playSkillSound(state.selectedSkill, events);
+    recomputeActiveOverlays();
+    syncAllUi();
+    if (!handleOutcomeCheck() && active.hasMoved && active.hasActed) {
+      setTimeout(() => {
+        if (state.screen === 'battle' && state.activeUnitId === active.id) advanceToNextTurn();
+      }, 450);
+    }
+    return;
+  }
+
+  // 2. Move if tile is reachable blue move tile
+  if (!active.hasMoved && state.reachableMoves.has(key)) {
+    active.facing = tile.col === active.col ? active.facing : Math.sign(tile.col - active.col);
+    active.col = tile.col;
+    active.row = tile.row;
+    active.hasMoved = true;
+    playMoveStep();
+    const hazardEvents = [];
+    applyTileEntryHazard(state, active, hazardEvents);
+    emitCombatEvents(hazardEvents);
+    recomputeActiveOverlays();
+    syncAllUi();
+    if (!handleOutcomeCheck() && !active.alive) {
+      advanceToNextTurn();
+    }
+  }
+}
+
+function wireEvents() {
+  canvas.addEventListener('mousemove', handleCanvasPointerMove);
+  canvas.addEventListener('click', handleCanvasClick);
+  canvas.addEventListener('contextmenu', (evt) => {
+    evt.preventDefault();
+    if (state.screen === 'battle') {
+      state.hoverTile = null;
+      updateHoverState();
+      syncAllUi();
+    }
+  });
+
+  document.addEventListener('click', (evt) => {
+    const btn = evt.target.closest('button');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    const skillId = btn.dataset.skillId;
+    const deployStage = btn.dataset.deployStage;
+
+    if (action === 'campaign') {
+      state.screen = state.screen === 'campaign' ? 'battle' : 'campaign';
+      syncAllUi();
+    } else if (action === 'restart') {
+      startStage(state.stage.id, { screen: 'battle' });
+    } else if (action === 'mute') {
+      toggleMute();
+      syncAllUi();
+    } else if (action === 'end-turn') {
+      const active = getActiveUnit();
+      if (active && active.faction === 'player' && !state.aiBusy) advanceToNextTurn();
+    } else if (skillId) {
+      const active = getActiveUnit();
+      const found = active?.skills.find((s) => s.id === skillId);
+      if (found && !active.hasActed && !(active.cooldowns[found.id] > 0)) {
+        state.selectedSkill = found;
+        recomputeActiveOverlays();
+        syncAllUi();
+      }
+    } else if (deployStage) {
+      startStage(deployStage, { screen: 'battle' });
+    }
+  });
+
+  window.addEventListener('keydown', (evt) => {
+    if (evt.key === '1' || evt.key === '2' || evt.key === '3') {
+      const active = getActiveUnit();
+      const skill = active?.skills[Number(evt.key) - 1];
+      if (skill && !active.hasActed && !(active.cooldowns[skill.id] > 0)) {
+        state.selectedSkill = skill;
+        recomputeActiveOverlays();
+        syncAllUi();
+      }
+    } else if (evt.key === ' ' || evt.key === 'Enter') {
+      if (state.screen === 'battle' && !state.aiBusy) {
+        const active = getActiveUnit();
+        if (active?.faction === 'player') {
+          evt.preventDefault();
+          advanceToNextTurn();
+        }
+      }
+    } else if (evt.key === 'Tab') {
+      evt.preventDefault();
+      state.screen = state.screen === 'campaign' ? 'battle' : 'campaign';
+      syncAllUi();
+    } else if (evt.key.toLowerCase() === 'r') {
+      startStage(state.stage.id, { screen: 'battle' });
+    } else if (evt.key.toLowerCase() === 'm') {
+      toggleMute();
+      syncAllUi();
+    } else if (evt.key === 'Escape' && state.screen === 'campaign') {
+      state.screen = 'battle';
+      syncAllUi();
+    }
+  });
+}
+
+function applyShotStage(shot) {
+  if (shot === 'combat-preview') {
+    // Shot 1 (Cover): Mid-turn Sunspire Outpost with active Volt Marksman on High Ground
+    // showing blue Move + amber Attack overlays and live Hover Preview vs covered Rift Arbalest.
+    startStage('stage-1', { screen: 'battle' });
+    state.turnNumber = 2;
+    state.stats.turnsTaken = 2;
+    const warden = state.units.find((u) => u.classId === 'warden');
+    const marksman = state.units.find((u) => u.classId === 'marksman');
+    const alchemist = state.units.find((u) => u.classId === 'alchemist');
+    const raiderA = state.units.find((u) => u.id === 'enemy-raider-0');
+    const raiderB = state.units.find((u) => u.id === 'enemy-raider-1');
+    const arbalest = state.units.find((u) => u.classId === 'arbalest');
+
+    warden.col = 3; warden.row = 2; warden.hp = 56; warden.shieldTurns = 1;
+    marksman.col = 1; marksman.row = 0; marksman.hp = 48;
+    alchemist.col = 2; alchemist.row = 4; alchemist.hp = 46;
+    raiderA.col = 5; raiderA.row = 2; raiderA.hp = 34; raiderA.burnTurns = 2;
+    raiderB.col = 6; raiderB.row = 4; raiderB.hp = 46;
+    // Place Rift Arbalest directly behind Stone Cover at (4,0) so cover modifier triggers organically
+    arbalest.col = 5; arbalest.row = 0; arbalest.hp = 30;
+
+    state.activeUnitId = marksman.id;
+    state.selectedSkill = marksman.skills[0]; // Voltaic Shot
+    recomputeActiveOverlays();
+    state.hoverTile = { col: 5, row: 0 };
+    updateHoverState();
+    syncAllUi();
+  } else if (shot === 'tactics-combo') {
+    // Shot 2: Mid-action Shield Push into Ember hazard + Cover Miss callout
+    startStage('stage-2', { screen: 'battle' });
+    state.turnNumber = 2;
+    state.stats.turnsTaken = 2;
+    const warden = state.units.find((u) => u.classId === 'warden');
+    const marksman = state.units.find((u) => u.classId === 'marksman');
+    const alchemist = state.units.find((u) => u.classId === 'alchemist');
+    const brute = state.units.find((u) => u.id === 'enemy-raider-0');
+    const marauder = state.units.find((u) => u.id === 'enemy-raider-1');
+    const arbalestA = state.units.find((u) => u.id === 'enemy-arbalest-2');
+
+    warden.col = 2; warden.row = 1; warden.hp = 60;
+    marksman.col = 1; marksman.row = 2; marksman.hp = 48;
+    alchemist.col = 2; alchemist.row = 4; alchemist.hp = 52;
+    brute.col = 3; brute.row = 1; brute.hp = 38;
+    marauder.col = 5; marauder.row = 4; marauder.hp = 40;
+    arbalestA.col = 6; arbalestA.row = 0; arbalestA.hp = 32;
+
+    state.activeUnitId = warden.id;
+    const bash = warden.skills[1]; // Bulwark Bash (Push 1) -> pushes brute into (4,1) Ember!
+    const { events } = resolveSkillAction(state, warden, bash, brute.col, brute.row, createRng(19), 'hit');
+    addSkillVfx(warden, bash, brute.col, brute.row, true);
+    emitCombatEvents(events, true);
+
+    // Also stage a recent MISSED (COVER) callout on Marksman behind Stone Cover at (2,2)
+    emitCombatEvents([
+      { type: 'miss', col: marksman.col, row: marksman.row, text: 'MISSED (COVER)', color: '#d4dce6' },
+    ], true);
+
+    state.selectedSkill = warden.skills[0];
+    state.hoverTile = null;
+    recomputeActiveOverlays();
+    syncAllUi();
+  } else if (shot === 'campaign-map') {
+    // Shot 3: Stage progression / Squad Deployment view toward Brass Furnace Citadel Boss
+    startStage('stage-3', { screen: 'campaign' });
+    state.clearedStages = ['stage-1', 'stage-2'];
+    state.unlockedStages = ['stage-1', 'stage-2', 'stage-3'];
+    state.campaignScore = 980;
+    syncAllUi();
+  } else if (shot === 'victory') {
+    // Shot 4: Victory / Expedition Complete summary over conquered Brass Furnace Citadel
+    startStage('stage-3', { screen: 'battle' });
+    state.turnNumber = 6;
+    state.stats = {
+      turnsTaken: 6,
+      damageDealt: 196,
+      hazardDamage: 48,
+      pushesLanded: 3,
+      shotsFired: 9,
+      shotsHit: 8,
+      shotsMissed: 1,
+      shotsGrazed: 0,
+      enemiesDefeated: 3,
+      score: 0,
+    };
+    const warden = state.units.find((u) => u.classId === 'warden');
+    const marksman = state.units.find((u) => u.classId === 'marksman');
+    const alchemist = state.units.find((u) => u.classId === 'alchemist');
+    warden.hp = 42;
+    marksman.hp = 36;
+    alchemist.hp = 44;
+    for (const u of state.units) {
+      if (u.faction === 'enemy') {
+        u.hp = 0;
+        u.alive = false;
+      }
+    }
+    state.stats.score = computeExpeditionScore(state.stats, state.units, state.stage);
+    state.screen = 'victory';
+    syncAllUi();
+  } else if (shot === 'worst') {
+    // Break-UI stress-test fixture: extreme numbers, edge tooltip clamping, and status badges
+    startStage('stage-3', { screen: 'battle' });
+    state.turnNumber = 42;
+    state.stats.turnsTaken = 42;
+    const marksman = state.units.find((u) => u.classId === 'marksman');
+    marksman.col = 8;
+    marksman.row = 0;
+    marksman.hp = 1284;
+    marksman.maxHp = 1284;
+    marksman.burnTurns = 9;
+    marksman.shieldTurns = 4;
+    const jugg = state.units.find((u) => u.isBoss);
+    jugg.col = 7;
+    jugg.row = 0;
+    jugg.hp = 9999;
+    jugg.maxHp = 9999;
+    state.activeUnitId = marksman.id;
+    state.selectedSkill = marksman.skills[0];
+    recomputeActiveOverlays();
+    state.hoverTile = { col: 7, row: 0 };
+    updateHoverState();
+    syncAllUi();
+  }
+}
+
+let lastTime = performance.now();
+let clock = 0;
+
+function tick(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  clock += dt;
+
+  for (let i = state.vfx.length - 1; i >= 0; i--) {
+    state.vfx[i].life -= dt;
+    if (state.vfx[i].life <= 0) state.vfx.splice(i, 1);
+  }
+  for (let i = state.callouts.length - 1; i >= 0; i--) {
+    if (state.callouts[i].sticky) continue;
+    state.callouts[i].life -= dt;
+    state.callouts[i].offsetY += dt * 16;
+    if (state.callouts[i].life <= 0) state.callouts.splice(i, 1);
+  }
+
+  renderBattlefield(ctx, canvas.width, canvas.height, state, assets, clock);
+  requestAnimationFrame(tick);
+}
+
+async function boot() {
+  await preloadAssets();
+  wireEvents();
+  if (shotParam) {
+    applyShotStage(shotParam);
+  } else {
+    startStage('stage-1', { screen: 'battle' });
+  }
+  renderBattlefield(ctx, canvas.width, canvas.height, state, assets, 0.4);
+  window.__CINDER_READY = true;
+  requestAnimationFrame(tick);
+}
+
+boot();

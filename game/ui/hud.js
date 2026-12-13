@@ -1,0 +1,228 @@
+// HUD renderer: Top Turn Order bar, Bottom Tactical Command dock, Campaign Map view, and Victory/Defeat summary.
+
+import { CAMPAIGN_STAGES } from '../engine/terrain.js';
+import { UNIT_CATALOG } from '../engine/units.js';
+
+export function renderHud(refs, state) {
+  const isBattle = state.screen === 'battle';
+  const isCampaign = state.screen === 'campaign';
+  const isSummary = state.screen === 'victory' || state.screen === 'defeat';
+
+  refs.topBar.hidden = false;
+  refs.bottomDock.hidden = !isBattle;
+  refs.campaignOverlay.hidden = !isCampaign;
+  refs.summaryOverlay.hidden = !isSummary;
+
+  renderTopBar(refs.topBar, state);
+  if (isBattle) renderBottomDock(refs.bottomDock, state);
+  if (isCampaign) renderCampaignMap(refs.campaignOverlay, state);
+  if (isSummary) renderSummaryScreen(refs.summaryOverlay, state);
+}
+
+function renderTopBar(el, state) {
+  const { stage, turnNumber, turnOrder, activeUnitId, units, muted, screen } = state;
+  const orderChips = turnOrder
+    .map((id) => units.find((u) => u.id === id))
+    .filter((u) => u && u.alive)
+    .map((u) => {
+      const active = u.id === activeUnitId && screen === 'battle';
+      const sideCls = u.faction === 'player' ? 'ally' : 'enemy';
+      return `
+        <button class="turn-chip ${sideCls} ${active ? 'active' : ''}" data-unit-id="${u.id}" title="${escapeHtml(u.name)} (${u.hp}/${u.maxHp} HP)">
+          <img src="${u.sprite}" alt="${escapeHtml(u.shortName)}">
+          <span class="chip-meta">
+            <span class="chip-name">${escapeHtml(u.shortName)}</span>
+            <span class="chip-hp">${u.hp} HP</span>
+          </span>
+        </button>
+      `;
+    })
+    .join('');
+
+  el.innerHTML = `
+    <div class="brand-cluster">
+      <div class="brand-title">CINDER &amp; BRASS</div>
+      <div class="stage-meta">Stage ${stage.number}/3 • ${escapeHtml(stage.name)} • Turn ${turnNumber}</div>
+    </div>
+    <div class="turn-order-rail" aria-label="Turn Order">
+      ${orderChips || '<span class="rail-empty">Expedition Standby</span>'}
+    </div>
+    <div class="top-actions">
+      <button class="hud-btn" data-action="campaign">${screen === 'campaign' ? 'Resume Battle' : 'Campaign Map'}</button>
+      <button class="hud-btn" data-action="restart">Reset</button>
+      <button class="hud-btn" data-action="mute">${muted ? 'SFX Off' : 'SFX On'}</button>
+    </div>
+  `;
+}
+
+function renderBottomDock(el, state) {
+  const active = state.units.find((u) => u.id === state.activeUnitId && u.alive);
+  if (!active) {
+    el.innerHTML = '<div class="dock-wait">Resolving round…</div>';
+    return;
+  }
+
+  const isPlayerTurn = active.faction === 'player' && !state.aiBusy;
+  const movePip = active.hasMoved ? 'done' : 'ready';
+  const actPip = active.hasActed ? 'done' : 'ready';
+
+  const skillButtons = active.skills
+    .map((skill, idx) => {
+      const cd = active.cooldowns[skill.id] || 0;
+      const selected = state.selectedSkill?.id === skill.id;
+      const disabled = !isPlayerTurn || active.hasActed || cd > 0;
+      return `
+        <button class="skill-btn ${selected ? 'selected' : ''}" data-skill-id="${skill.id}" ${disabled ? 'disabled' : ''}>
+          <span class="skill-top">
+            <span class="skill-key">[${idx + 1}]</span>
+            <span class="skill-name">${escapeHtml(skill.name)}</span>
+            ${cd > 0 ? `<span class="skill-cd">CD ${cd}</span>` : ''}
+          </span>
+          <span class="skill-tag">${escapeHtml(skill.shortTag)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  el.innerHTML = `
+    <div class="active-unit-card">
+      <img class="dock-portrait" src="${active.sprite}" alt="${escapeHtml(active.name)}">
+      <div class="dock-unit-info">
+        <div class="dock-unit-name">${escapeHtml(active.name)}</div>
+        <div class="dock-unit-sub">HP ${active.hp}/${active.maxHp} • ${escapeHtml(active.role)}</div>
+        <div class="ap-row">
+          <span class="ap-pip ${movePip}">Move ${active.hasMoved ? '0/1' : '1/1'}</span>
+          <span class="ap-pip ${actPip}">Action ${active.hasActed ? '0/1' : '1/1'}</span>
+        </div>
+      </div>
+    </div>
+    <div class="skill-rack">${skillButtons}</div>
+    <div class="dock-right">
+      <div class="terrain-legend">
+        <span class="leg-item leg-high">▲ High +20% DMG / +1 RNG</span>
+        <span class="leg-item leg-cover">■ Cover -30% Ranged</span>
+        <span class="leg-item leg-ember">● Ember 8 Burn</span>
+        <span class="leg-item leg-chasm">✕ Chasm 24 Fall</span>
+      </div>
+      <button class="end-turn-btn" data-action="end-turn" ${!isPlayerTurn ? 'disabled' : ''}>
+        End Turn [Space]
+      </button>
+    </div>
+  `;
+}
+
+function renderCampaignMap(el, state) {
+  const stageCards = CAMPAIGN_STAGES.map((st) => {
+    const unlocked = state.unlockedStages.includes(st.id);
+    const cleared = state.clearedStages.includes(st.id);
+    const current = state.stage.id === st.id;
+    const statusLabel = cleared ? 'Cleared' : unlocked ? (st.isBossStage ? 'Boss Unlocked' : 'Active Front') : 'Locked';
+    const enemies = st.enemySpawns.map((e) => e.name).join(', ');
+    return `
+      <article class="stage-card ${current ? 'current' : ''} ${unlocked ? '' : 'locked'}">
+        <div class="stage-card-head">
+          <span class="stage-num">Stage ${st.number}${st.isBossStage ? ' • Boss' : ''}</span>
+          <span class="stage-status ${cleared ? 'cleared' : unlocked ? 'open' : ''}">${statusLabel}</span>
+        </div>
+        <h3>${escapeHtml(st.name)}</h3>
+        <p class="stage-sub">${escapeHtml(st.subtitle)}</p>
+        <p class="stage-brief">${escapeHtml(st.briefing)}</p>
+        <div class="stage-intel">
+          <span>Hostiles: ${escapeHtml(enemies)}</span>
+          <span>Par: ${st.parTurns} Turns • +${st.rewardBonus} Score</span>
+        </div>
+        <button class="deploy-btn" data-deploy-stage="${st.id}" ${unlocked ? '' : 'disabled'}>
+          ${current ? 'Deploy to Sector' : cleared ? 'Replay Sector' : unlocked ? 'Advance & Deploy' : 'Clear Prior Stage'}
+        </button>
+      </article>
+    `;
+  }).join('');
+
+  const squadCards = ['warden', 'marksman', 'alchemist']
+    .map((key) => UNIT_CATALOG[key])
+    .map((u) => `
+      <div class="squad-card">
+        <img src="${u.sprite}" alt="${escapeHtml(u.name)}">
+        <div class="squad-meta">
+          <div class="squad-name">${escapeHtml(u.name)}</div>
+          <div class="squad-role">${escapeHtml(u.role)} • ${u.maxHp} HP • Move ${u.moveRange}</div>
+          <div class="squad-skills">${u.skills.map((s) => escapeHtml(s.name)).join(' • ')}</div>
+        </div>
+      </div>
+    `)
+    .join('');
+
+  el.innerHTML = `
+    <div class="modal-panel campaign-panel">
+      <div class="panel-header">
+        <div>
+          <h1>Canyon Expedition Map</h1>
+          <p class="panel-lead">Advance through 3 fortified sectors to topple the Furnace Juggernaut inside Brass Furnace Citadel.</p>
+        </div>
+        <div class="campaign-progress">Sectors Cleared: ${state.clearedStages.length} / 3 • Total Score: ${state.campaignScore}</div>
+      </div>
+      <div class="stage-track">${stageCards}</div>
+      <h2 class="squad-heading">Vanguard Squad</h2>
+      <div class="squad-row">${squadCards}</div>
+    </div>
+  `;
+}
+
+function renderSummaryScreen(el, state) {
+  const isVictory = state.screen === 'victory';
+  const survivors = state.units.filter((u) => u.faction === 'player' && u.alive);
+  const totalShots = state.stats.shotsFired;
+  const landedShots = state.stats.shotsHit + state.stats.shotsGrazed;
+  const accuracy = totalShots > 0
+    ? Math.round((landedShots / totalShots) * 100)
+    : 100;
+  const isFinalClear = isVictory && state.stage.id === 'stage-3';
+  const title = isVictory
+    ? (isFinalClear ? 'Expedition Complete — Citadel Broken' : `${state.stage.name} Cleared`)
+    : 'Squad Overrun — Sector Lost';
+
+  const survivorChips = survivors
+    .map((u) => `
+      <div class="survivor-chip">
+        <img src="${u.sprite}" alt="${escapeHtml(u.name)}">
+        <div>
+          <div class="surv-name">${escapeHtml(u.name)}</div>
+          <div class="surv-hp">${u.hp}/${u.maxHp} HP Remaining</div>
+        </div>
+      </div>
+    `)
+    .join('');
+
+  const nextStage = CAMPAIGN_STAGES.find((s) => s.number === state.stage.number + 1);
+
+  el.innerHTML = `
+    <div class="modal-panel summary-panel ${isVictory ? 'win' : 'loss'}">
+      <div class="summary-banner">${isVictory ? 'VICTORY' : 'DEFEAT'}</div>
+      <h1>${escapeHtml(title)}</h1>
+      <p class="panel-lead">${isVictory
+        ? `Hostile garrison neutralized in ${state.stats.turnsTaken} turns (Par ${state.stage.parTurns}).`
+        : 'Regroup at the expedition camp and redeploy your vanguard.'}</p>
+      <div class="stat-grid">
+        <div class="stat-box"><span>Expedition Score</span><strong>${state.stats.score}</strong></div>
+        <div class="stat-box"><span>Enemies Defeated</span><strong>${state.stats.enemiesDefeated}</strong></div>
+        <div class="stat-box"><span>Damage Dealt</span><strong>${state.stats.damageDealt}</strong></div>
+        <div class="stat-box"><span>Hazard &amp; Push DMG</span><strong>${state.stats.hazardDamage}</strong></div>
+        <div class="stat-box"><span>Tactical Pushes</span><strong>${state.stats.pushesLanded}</strong></div>
+        <div class="stat-box"><span>Hit Rate</span><strong>${accuracy}% (${landedShots}/${totalShots})</strong></div>
+      </div>
+      <div class="survivors-row">${survivorChips || '<div class="none-left">No surviving squad members</div>'}</div>
+      <div class="summary-actions">
+        ${isVictory && nextStage ? `<button class="deploy-btn" data-deploy-stage="${nextStage.id}">Advance to ${escapeHtml(nextStage.name)}</button>` : ''}
+        <button class="hud-btn" data-action="campaign">Campaign Map</button>
+        <button class="hud-btn" data-action="restart">Replay Stage</button>
+      </div>
+    </div>
+  `;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
