@@ -130,40 +130,43 @@ function drawGridTiles(ctx, metrics, state, clock) {
       } else if (tile.terrain === 'cover') {
         ctx.fillStyle = 'rgba(24, 18, 14, 0.36)';
         ctx.fillRect(rx, ry, rw, rh);
-        // Sculpted 3D sandstone & brass barricade wall
-        const bw = rw * 0.74;
+        // Sculpted weathered sandstone & bronze-riveted tactical barricade
+        const bw = rw * 0.78;
         const bh = rh * 0.46;
         const bx = cx - bw * 0.5;
         const by = cy - bh * 0.44;
-        // Ground shadow
-        ctx.fillStyle = 'rgba(8, 5, 4, 0.55)';
+        ctx.fillStyle = 'rgba(8, 5, 4, 0.58)';
         ctx.fillRect(bx + 3, by + 6, bw, bh);
-        // Front wall face
-        ctx.fillStyle = '#4c3c2e';
-        ctx.fillRect(bx, by + 4, bw, bh - 2);
-        // Top beveled masonry slab
+        ctx.fillStyle = '#473628';
+        ctx.fillRect(bx, by + 5, bw, bh - 3);
         const capG = ctx.createLinearGradient(bx, by, bx, by + bh - 8);
-        capG.addColorStop(0, '#9c8062');
-        capG.addColorStop(1, '#6d563f');
+        capG.addColorStop(0, '#a68766');
+        capG.addColorStop(0.55, '#82674c');
+        capG.addColorStop(1, '#5e4934');
         ctx.fillStyle = capG;
         ctx.fillRect(bx, by, bw, bh - 8);
         ctx.strokeStyle = '#dfb572';
         ctx.lineWidth = 1.6;
         ctx.strokeRect(bx, by, bw, bh - 8);
-        // Masonry seam + brass shield boss
+        // Stone masonry seam, chip crack & hammered bronze corner plates
+        ctx.strokeStyle = 'rgba(30, 20, 12, 0.62)';
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.moveTo(cx, by);
-        ctx.lineTo(cx, by + bh - 8);
-        ctx.strokeStyle = 'rgba(34, 24, 16, 0.55)';
-        ctx.lineWidth = 1.5;
+        ctx.moveTo(cx - 2, by + 1); ctx.lineTo(cx, by + bh - 8);
+        ctx.moveTo(bx + 12, by + 2); ctx.lineTo(bx + 17, by + 9);
         ctx.stroke();
-        ctx.fillStyle = '#eec476';
-        ctx.fillRect(bx + 7, by + 5, 5, 5);
-        ctx.fillRect(bx + bw - 12, by + 5, 5, 5);
+        ctx.fillStyle = '#d29c4c';
+        ctx.fillRect(bx + 2, by + 2, 10, bh - 12);
+        ctx.fillRect(bx + bw - 12, by + 2, 10, bh - 12);
+        ctx.fillStyle = '#ffe196';
+        for (const rxp of [bx + 7, bx + bw - 7]) {
+          ctx.beginPath(); ctx.arc(rxp, by + 6, 1.8, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(rxp, by + bh - 13, 1.8, 0, Math.PI * 2); ctx.fill();
+        }
 
-        ctx.fillStyle = 'rgba(18, 14, 10, 0.9)';
+        ctx.fillStyle = 'rgba(18, 14, 10, 0.92)';
         ctx.fillRect(cx - 32, by + bh - 3, 64, 15);
-        ctx.strokeStyle = 'rgba(164, 212, 255, 0.45)';
+        ctx.strokeStyle = 'rgba(164, 212, 255, 0.48)';
         ctx.lineWidth = 1;
         ctx.strokeRect(cx - 32, by + bh - 3, 64, 15);
         ctx.fillStyle = '#cde8ff';
@@ -224,32 +227,47 @@ function drawGridTiles(ctx, metrics, state, clock) {
         const pulse = 0.82 + 0.18 * Math.sin(clock * 5.2 + col + row);
         ctx.fillStyle = 'rgba(28, 16, 10, 0.34)';
         ctx.fillRect(rx, ry, rw, rh);
-        // Sculpted Volatile Brass Cinder Keg barrel
-        ctx.fillStyle = 'rgba(8, 5, 4, 0.56)';
+        // Sculpted curved brass-hooped Cinder Keg barrel with amber fuse halo
+        ctx.fillStyle = 'rgba(8, 5, 4, 0.58)';
         ctx.beginPath();
-        ctx.ellipse(cx + 2, cy + 12, 16, 7, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx + 2, cy + 12, 17, 7, 0, 0, Math.PI * 2);
         ctx.fill();
-        const barrelG = ctx.createLinearGradient(cx - 14, cy - 16, cx + 14, cy + 12);
-        barrelG.addColorStop(0, '#c88c3e');
-        barrelG.addColorStop(0.5, '#925824');
-        barrelG.addColorStop(1, '#583014');
+        const barrelG = ctx.createLinearGradient(cx - 16, cy, cx + 16, cy);
+        barrelG.addColorStop(0, '#5a3114');
+        barrelG.addColorStop(0.35, '#b87634');
+        barrelG.addColorStop(0.65, '#8f5220');
+        barrelG.addColorStop(1, '#4d2810');
         ctx.fillStyle = barrelG;
-        ctx.fillRect(cx - 13, cy - 12, 26, 23);
+        ctx.beginPath();
+        ctx.moveTo(cx - 11, cy - 14);
+        ctx.quadraticCurveTo(cx - 17, cy - 1, cx - 11, cy + 11);
+        ctx.lineTo(cx + 11, cy + 11);
+        ctx.quadraticCurveTo(cx + 17, cy - 1, cx + 11, cy - 14);
+        ctx.closePath();
+        ctx.fill();
         ctx.strokeStyle = '#f2bf6c';
         ctx.lineWidth = 1.5;
-        ctx.strokeRect(cx - 13, cy - 12, 26, 23);
-        // Brass hoop bands & glowing amber powder core
-        ctx.fillStyle = '#e8b664';
-        ctx.fillRect(cx - 14, cy - 7, 28, 3);
-        ctx.fillRect(cx - 14, cy + 4, 28, 3);
-        ctx.fillStyle = `rgba(255, 134, 38, ${0.88 * pulse})`;
+        ctx.stroke();
+        // Top oval brass cap & forged hoop bands
+        ctx.fillStyle = '#d49d4c';
         ctx.beginPath();
-        ctx.arc(cx, cy, 4.8, 0, Math.PI * 2);
+        ctx.ellipse(cx, cy - 14, 11, 4, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#fff0a8';
+        ctx.stroke();
+        ctx.strokeStyle = '#f6cc7a';
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.arc(cx, cy - 14, 3.2, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(cx - 13, cy - 6); ctx.quadraticCurveTo(cx, cy - 3, cx + 13, cy - 6);
+        ctx.moveTo(cx - 13, cy + 4); ctx.quadraticCurveTo(cx, cy + 7, cx + 13, cy + 4);
+        ctx.stroke();
+        // Glowing ember seal & spark fuse
+        const fuseG = ctx.createRadialGradient(cx, cy - 16, 1, cx, cy - 16, 11);
+        fuseG.addColorStop(0, `rgba(255, 240, 150, ${0.95 * pulse})`);
+        fuseG.addColorStop(1, 'rgba(255, 110, 24, 0)');
+        ctx.fillStyle = fuseG;
+        ctx.beginPath(); ctx.arc(cx, cy - 16, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(255, 134, 38, ${0.9 * pulse})`;
+        ctx.beginPath(); ctx.arc(cx, cy, 4.2, 0, Math.PI * 2); ctx.fill();
 
         ctx.fillStyle = 'rgba(22, 12, 7, 0.92)';
         ctx.fillRect(cx - 24, ry + rh - 15, 48, 13);

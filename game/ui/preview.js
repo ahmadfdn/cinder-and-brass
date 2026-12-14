@@ -1,4 +1,4 @@
-// Floating live Combat Preview card with projected HP bar & Terrain Inspection tooltip.
+// Floating live Combat Preview card with projected HP bar, dynamic height clamp & Terrain Tooltip.
 
 import { getBoardMetrics, tileToScreen } from '../engine/grid.js';
 import { getTileMeta } from '../engine/terrain.js';
@@ -69,10 +69,12 @@ export function renderPreviewCard(containerEl, state, viewW = 1280, viewH = 720)
   containerEl.hidden = false;
 
   const cardW = 268;
-  const cardH = hoverPreview ? 168 : 84;
+  const cardH = containerEl.offsetHeight || (hoverPreview ? 176 : 84);
   let left = hoverTile.col >= 6 ? x - cardW - 14 : x + metrics.tileW + 14;
   left = Math.max(18, Math.min(viewW - cardW - 18, left));
-  let top = Math.max(92, Math.min(viewH - 166 - cardH, y + 6));
+  const preferAbovePush = hoverPreview?.pushOutcome?.dirCol > 0 && hoverTile.row >= 2 && hoverTile.col < 6;
+  const rawTop = preferAbovePush ? y - cardH - 4 : y + 6;
+  const top = Math.max(88, Math.min(viewH - 156 - cardH, rawTop));
 
   containerEl.style.left = `${Math.round(left)}px`;
   containerEl.style.top = `${Math.round(top)}px`;

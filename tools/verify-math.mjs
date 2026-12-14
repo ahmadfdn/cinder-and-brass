@@ -23,6 +23,7 @@ import {
   computeCombatPreview,
   computeExpeditionScore,
   createRng,
+  getScoreBreakdown,
   processTurnStartEffects,
   resolveRoundEruptions,
   resolveSkillAction,
@@ -171,7 +172,7 @@ for (const st of CAMPAIGN_STAGES) {
   assert.equal(armed, 2, 'Stage 4 re-arms 2 Smelter Eruptions each round');
 }
 
-// 6. Verify v4 Expedition Score formula (including chainBlasts)
+// 6. Verify v4.1 Expedition Score & getScoreBreakdown reconciliation
 {
   const state = makeState('stage-6');
   state.stats.turnsTaken = 6;
@@ -181,6 +182,8 @@ for (const st of CAMPAIGN_STAGES) {
   state.stats.chainBlasts = 2;
   state.stats.enemiesDefeated = 3;
   const expected = 3 * 100 + 3 * 45 + 2 * 60 + 88 * 2 + 248 + 3 * 80 + 120;
+  const breakdown = getScoreBreakdown(state.stats, state.units, state.stage);
+  assert.equal(breakdown.items.reduce((s, i) => s + i.value, 0), breakdown.total);
   assert.equal(computeExpeditionScore(state.stats, state.units, state.stage), expected);
 }
 

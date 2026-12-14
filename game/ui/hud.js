@@ -4,6 +4,7 @@
 import { CAMPAIGN_STAGES } from '../engine/terrain.js';
 import { UNIT_CATALOG } from '../engine/units.js';
 import { getEquippedRelics, RELIC_CATALOG } from '../engine/relics.js';
+import { getScoreBreakdown } from '../engine/combat.js';
 
 export function renderHud(refs, state) {
   const isBattle = state.screen === 'battle';
@@ -232,6 +233,15 @@ function renderSummaryScreen(el, state) {
     : 'REDEPLOY';
 
   const relicsText = getEquippedRelics(state.equippedRelics || []).map((r) => r.name).join(' + ') || 'None';
+  const breakdown = getScoreBreakdown(state.stats, state.units, state.stage);
+  const directOnly = Math.max(0, state.stats.damageDealt - state.stats.hazardDamage);
+  const totalDmg = Math.max(1, state.stats.damageDealt);
+  const hazardPct = Math.round((state.stats.hazardDamage / totalDmg) * 100);
+  const directPct = 100 - hazardPct;
+  const ledgerItems = breakdown.items
+    .filter((i) => i.value > 0)
+    .map((i) => `<span class="ledger-item">${escapeHtml(i.label)} <b>+${i.value}</b></span>`)
+    .join('');
 
   const survivorChips = survivors
     .map((u) => {
@@ -268,6 +278,17 @@ function renderSummaryScreen(el, state) {
         <div class="stat-box"><span>Hazard &amp; Keg DMG</span><strong>${state.stats.hazardDamage}</strong></div>
         <div class="stat-box"><span>Pushes &amp; Blasts</span><strong>${state.stats.pushesLanded}P / ${state.stats.chainBlasts || 0}K</strong></div>
         <div class="stat-box"><span>Hit Rate</span><strong>${accuracy}% (${landedShots}/${totalShots})</strong></div>
+      </div>
+      <div class="editorial-ledger">
+        <div class="dmg-comp-head">
+          <span>Damage Mix: <b>Direct ${directOnly}</b> (${directPct}%) vs <b>Hazard &amp; Keg ${state.stats.hazardDamage}</b> (${hazardPct}%)</span>
+          <span>Reconciled Total: <b>${state.stats.damageDealt} DMG</b></span>
+        </div>
+        <div class="dmg-comp-bar">
+          <div class="dmg-seg-direct" style="width:${directPct}%"></div>
+          <div class="dmg-seg-hazard" style="width:${hazardPct}%"></div>
+        </div>
+        <div class="ledger-row">${ledgerItems}<span class="ledger-total">= ${breakdown.total} PTS</span></div>
       </div>
       <div class="survivors-row">${survivorChips || '<div class="none-left">No surviving squad members</div>'}</div>
       <div class="summary-actions">

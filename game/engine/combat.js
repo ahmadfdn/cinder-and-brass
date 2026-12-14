@@ -33,18 +33,23 @@ export function buildTurnOrder(units) {
     .map((u) => u.id);
 }
 
-export function computeExpeditionScore(stats, units, stage = null) {
+export function getScoreBreakdown(stats, units, stage = null) {
   const survivors = units.filter((u) => u.faction === 'player' && u.alive).length;
-  const parBonus = stage && stats.turnsTaken <= stage.parTurns ? 120 : 0;
-  return (
-    stats.enemiesDefeated * 100 +
-    stats.pushesLanded * 45 +
-    (stats.chainBlasts || 0) * 60 +
-    stats.hazardDamage * 2 +
-    stats.damageDealt +
-    survivors * 80 +
-    parBonus
-  );
+  const items = [
+    { label: 'Kills', value: stats.enemiesDefeated * 100 },
+    { label: 'Pushes', value: stats.pushesLanded * 45 },
+    { label: 'Keg Blasts', value: (stats.chainBlasts || 0) * 60 },
+    { label: 'Hazard', value: stats.hazardDamage * 2 },
+    { label: 'Damage', value: stats.damageDealt },
+    { label: 'Survivors', value: survivors * 80 },
+    { label: 'Par', value: stage && stats.turnsTaken <= stage.parTurns ? 120 : 0 },
+  ];
+  const total = items.reduce((sum, item) => sum + item.value, 0);
+  return { items, total };
+}
+
+export function computeExpeditionScore(stats, units, stage = null) {
+  return getScoreBreakdown(stats, units, stage).total;
 }
 
 export function computeCombatPreview(state, attacker, skill, targetCol, targetRow) {

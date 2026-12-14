@@ -629,7 +629,7 @@ function wireEvents() {
 
 function applyShotStage(shot) {
   if (shot === 'combat-preview') {
-    // Shot 1 (Cover): Stage 1 Sunspire Outpost w/ High Ground, Cinder Keg, Cover, Enemy Intents & Hover Preview
+    // Shot 1 (Cover): Signature twist immediately legible — Marksman High Ground Overcharge Push into KEG 16
     state.equippedRelics = ['sunstone-lens', 'alchemical-fuse'];
     state.difficulty = 'standard';
     startStage('stage-1', { screen: 'battle' });
@@ -642,18 +642,18 @@ function applyShotStage(shot) {
     const raiderB = state.units.find((u) => u.id === 'enemy-raider-1');
     const arbalest = state.units.find((u) => u.classId === 'arbalest');
 
-    warden.col = 3; warden.row = 2; warden.hp = 56; warden.shieldTurns = 1;
-    marksman.col = 1; marksman.row = 0; marksman.hp = 48;
-    alchemist.col = 2; alchemist.row = 4; alchemist.hp = 46;
-    raiderA.col = 5; raiderA.row = 2; raiderA.hp = 34; raiderA.burnTurns = 2;
-    raiderB.col = 6; raiderB.row = 4; raiderB.hp = 46;
-    arbalest.col = 5; arbalest.row = 0; arbalest.hp = 30;
+    warden.col = 3; warden.row = 3; warden.hp = 56; warden.shieldTurns = 1;
+    marksman.col = 1; marksman.row = 1; marksman.hp = 48;
+    alchemist.col = 1; alchemist.row = 4; alchemist.hp = 46;
+    raiderA.col = 4; raiderA.row = 3; raiderA.hp = 44; raiderA.burnTurns = 2;
+    raiderB.col = 5; raiderB.row = 4; raiderB.hp = 46;
+    arbalest.col = 7; arbalest.row = 3; arbalest.hp = 30;
 
     state.activeUnitId = marksman.id;
-    state.selectedSkill = marksman.skills[0];
-    state.combatFeed = 'Alchemist scorched Iron Raider beside KEG 16 • Hover Rift Arbalest for shot modifiers.';
+    state.selectedSkill = marksman.skills[2]; // Overcharge (Push 1) -> pushes flanked Raider into (5,3) KEG 16!
+    state.combatFeed = 'Flanked Iron Raider aligns with KEG 16 — Overcharge push triggers 3x3 blast onto 2 hostiles.';
     recomputeActiveOverlays();
-    state.hoverTile = { col: 5, row: 0 };
+    state.hoverTile = { col: 4, row: 3 };
     updateHoverState();
     syncAllUi();
   } else if (shot === 'tactics-combo') {
