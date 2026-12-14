@@ -18,10 +18,10 @@ const BACKDROPS = [
 ];
 
 const SPRITES = [
-  { src: 'unit-warden.png', dst: 'unit-warden.webp', maxDim: 380 },
+  { src: 'unit-warden.jpg', dst: 'unit-warden.webp', maxDim: 380 },
   { src: 'unit-marksman.jpg', dst: 'unit-marksman.webp', maxDim: 380 },
   { src: 'unit-alchemist.jpg', dst: 'unit-alchemist.webp', maxDim: 380 },
-  { src: 'enemy-raider.png', dst: 'enemy-raider.webp', maxDim: 380 },
+  { src: 'enemy-raider.jpg', dst: 'enemy-raider.webp', maxDim: 380 },
   { src: 'enemy-arbalest.jpg', dst: 'enemy-arbalest.webp', maxDim: 380 },
   { src: 'enemy-juggernaut.jpg', dst: 'enemy-juggernaut.webp', maxDim: 440 },
 ];

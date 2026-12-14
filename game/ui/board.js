@@ -419,7 +419,7 @@ function drawUnits(ctx, metrics, state, assets, clock) {
     const isActive = unit.id === activeUnitId;
     const isHovered = hoverTile && hoverTile.col === unit.col && hoverTile.row === unit.row;
     const isHighGround = state.grid[unit.row]?.[unit.col]?.terrain === 'high_ground';
-    const liftY = isHighGround ? -7 : 0;
+    const liftY = isHighGround ? -5 : 0;
 
     ctx.save();
     // Contact shadow & Boss molten floor aura
@@ -457,9 +457,9 @@ function drawUnits(ctx, metrics, state, assets, clock) {
 
     // Large crisp transparent WebP unit sprite
     const img = assets.get(unit.sprite);
-    const spriteSize = unit.isBoss ? tileH * 1.48 : tileH * 1.15;
+    const spriteSize = unit.isBoss ? tileH * 1.42 : tileH * 1.12;
     const drawX = cx - spriteSize * 0.5;
-    const drawY = y + tileH * 0.83 - spriteSize + liftY;
+    const drawY = y + tileH * 0.86 - spriteSize + liftY;
     if (img && img.complete && img.naturalWidth > 0) {
       ctx.drawImage(img, drawX, drawY, spriteSize, spriteSize);
     } else {

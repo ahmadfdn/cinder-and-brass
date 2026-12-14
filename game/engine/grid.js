@@ -25,17 +25,17 @@ export function tileKey(col, row) {
 }
 
 export function getBoardMetrics(viewW = 1280, viewH = 720) {
-  const topReserved = 86;
+  const topReserved = 100;
   const bottomReserved = 158;
   const sideMargin = 108;
   const availW = viewW - sideMargin * 2;
   const availH = viewH - topReserved - bottomReserved;
-  const tileW = Math.floor(Math.min(availW / GRID_COLS, (availH / GRID_ROWS) * 1.48));
+  const tileW = Math.floor(Math.min(availW / GRID_COLS, (availH / GRID_ROWS) * 1.44));
   const tileH = Math.floor(tileW / 1.44);
   const boardW = tileW * GRID_COLS;
   const boardH = tileH * GRID_ROWS;
   const originX = Math.round((viewW - boardW) * 0.5);
-  const originY = Math.round(topReserved + (availH - boardH) * 0.48);
+  const originY = Math.round(topReserved + (availH - boardH) * 0.5);
   return { originX, originY, tileW, tileH, boardW, boardH };
 }
 
