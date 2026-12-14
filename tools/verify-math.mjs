@@ -1,20 +1,24 @@
-// Automated mathematical consistency & rules verification for Cinder & Brass engine modules.
+// Automated mathematical consistency & rules verification for Cinder & Brass v3 engine modules.
 
 import assert from 'node:assert/strict';
 import { createBoardGrid, getStageById } from '../game/engine/terrain.js';
 import { createUnitInstance } from '../game/engine/units.js';
-import { computeAttackTargets, computePushOutcome, hasCoverProtection } from '../game/engine/grid.js';
+import { computeAttackTargets, computePushOutcome, hasCoverProtection, isFlankingTarget } from '../game/engine/grid.js';
 import {
   computeCombatPreview,
   computeExpeditionScore,
   createRng,
+  processTurnStartEffects,
   resolveSkillAction,
 } from '../game/engine/combat.js';
+import { computeEnemyIntents } from '../game/engine/ai.js';
 
-function makeState(stageId = 'stage-1') {
+function makeState(stageId = 'stage-1', relics = []) {
   const stage = getStageById(stageId);
   return {
     stage,
+    equippedRelics: relics,
+    enemyIntents: {},
     grid: createBoardGrid(stage),
     units: [
       ...stage.playerSpawns.map((s, idx) => createUnitInstance(s, `ally-${idx}`)),
@@ -35,58 +39,84 @@ function makeState(stageId = 'stage-1') {
   };
 }
 
-// 1. Verify High Ground grants +1 range & +20% DMG, and Stone Cover applies -30% DMG & -15% HIT
+// 1. Verify High Ground (+20% DMG, +1 RNG), Sunstone Lens (+10% High DMG), and Stone Cover (-30% DMG, -15% HIT)
 {
-  const state = makeState('stage-1');
+  const state = makeState('stage-1', ['sunstone-lens']);
   const marksman = state.units.find((u) => u.classId === 'marksman');
   const arbalest = state.units.find((u) => u.classId === 'arbalest');
   marksman.col = 1; marksman.row = 0; // High Ground ('H')
-  arbalest.col = 5; arbalest.row = 0; // Directly behind Stone Cover at (4,0)
+  arbalest.col = 5; arbalest.row = 0; // Behind Stone Cover at (4,0)
 
-  const shot = marksman.skills[0]; // Voltaic Shot (range 2..4, 14..18 DMG, 90% hit)
+  const shot = marksman.skills[0];
   const targets = computeAttackTargets(state.grid, state.units, marksman, shot);
   assert.equal(targets.maxRange, 5, 'High Ground should increase range by +1');
-  assert.equal(targets.highGroundBonus, true);
-  assert.ok(hasCoverProtection(state.grid, marksman, arbalest, shot), 'Cover at (4,0) should protect (5,0)');
+  assert.ok(hasCoverProtection(state.grid, marksman, arbalest, shot));
 
   const preview = computeCombatPreview(state, marksman, shot, 5, 0);
-  // Net DMG multiplier = 1 + 0.2 (High Ground) - 0.3 (Cover) = 0.9
-  assert.equal(preview.directMinDmg, Math.round(14 * 0.9));
-  assert.equal(preview.directMaxDmg, Math.round(18 * 0.9));
+  // Net DMG multiplier = 1 + 0.2 (High Ground) + 0.1 (Sunstone Lens) - 0.3 (Cover) = 1.0
+  assert.equal(preview.directMinDmg, 14);
+  assert.equal(preview.directMaxDmg, 18);
   assert.equal(preview.hitChance, 90 - 15);
+  assert.equal(preview.critChance, 20 + 10);
   assert.ok(preview.modifiers.some((m) => m.label === '+20% High Ground'));
+  assert.ok(preview.modifiers.some((m) => m.label === '+10% Sunstone Lens'));
   assert.ok(preview.modifiers.some((m) => m.label === '-30% Cover'));
 
-  // Forced miss in cover must report MISSED (COVER) and increment shotsMissed
   const { events } = resolveSkillAction(state, marksman, shot, 5, 0, createRng(1), 'miss');
   assert.equal(state.stats.shotsFired, 1);
   assert.equal(state.stats.shotsMissed, 1);
   assert.ok(events.some((e) => e.text === 'MISSED (COVER)'));
 }
 
-// 2. Verify Push into Ember deals 8 Burn DMG + applies Burning, and Push into Chasm deals 24 Fall DMG
+// 2. Verify Flanking (+15% DMG, +10% HIT)
 {
-  const state = makeState('stage-2');
+  const state = makeState('stage-1');
+  const marksman = state.units.find((u) => u.classId === 'marksman');
   const warden = state.units.find((u) => u.classId === 'warden');
   const raider = state.units.find((u) => u.classId === 'raider');
-  warden.col = 2; warden.row = 1;
-  raider.col = 3; raider.row = 1; // East push goes to (4,1) Ember in Stage 2
+  marksman.col = 2; marksman.row = 2;
+  warden.col = 5; warden.row = 2;
+  raider.col = 6; raider.row = 2; // Orthogonal to Warden -> Flanked!
 
-  const pushEmber = computePushOutcome(state.grid, state.units, warden.col, warden.row, raider, 1);
+  assert.ok(isFlankingTarget(state.units, marksman, raider));
+  const preview = computeCombatPreview(state, marksman, marksman.skills[0], 6, 2);
+  assert.equal(preview.isFlanked, true);
+  assert.equal(preview.directMinDmg, Math.round(14 * 1.15));
+  assert.equal(preview.hitChance, 100); // 90 + 10 = 100
+  assert.ok(preview.modifiers.some((m) => m.label === '+15% Flank'));
+}
+
+// 3. Verify Bellows Gauntlet (+4 Push Hazard), Intent Breaking, Ember Burn, & Chasm Fall
+{
+  const state = makeState('stage-3', ['bellows-gauntlet', 'cinder-bandolier']);
+  const warden = state.units.find((u) => u.classId === 'warden');
+  const guard = state.units.find((u) => u.classId === 'raider');
+  warden.col = 2; warden.row = 1;
+  guard.col = 3; guard.row = 1; // East push hits (4,1) Ember in Stage 3
+
+  state.enemyIntents = computeEnemyIntents(state);
+  assert.ok(state.enemyIntents[guard.id], 'Guard should telegraph an intent');
+  assert.equal(state.enemyIntents[guard.id].kind, 'melee');
+
+  const pushEmber = computePushOutcome(state.grid, state.units, warden.col, warden.row, guard, 1);
   assert.equal(pushEmber.effect, 'ember');
   assert.equal(pushEmber.hazardDamage, 8);
 
   const bash = warden.skills[1];
-  const prevHp = raider.hp;
+  const prevHp = guard.hp;
   const { events } = resolveSkillAction(state, warden, bash, 3, 1, createRng(7), 'hit');
-  assert.equal(raider.col, 4);
-  assert.equal(raider.row, 1);
-  assert.equal(raider.burnTurns, 2);
+  assert.equal(guard.col, 4);
+  assert.equal(guard.row, 1);
+  assert.equal(guard.burnTurns, 2);
   assert.equal(state.stats.pushesLanded, 1);
-  assert.equal(state.stats.hazardDamage, 8);
-  assert.equal(prevHp - raider.hp, state.stats.damageDealt);
-  assert.ok(events.some((e) => e.text === 'SHIELD PUSH!'));
-  assert.ok(events.some((e) => e.text === 'BURN! -8'));
+  assert.equal(state.stats.hazardDamage, 12); // 8 Ember + 4 Bellows Gauntlet
+  assert.equal(prevHp - guard.hp, state.stats.damageDealt);
+  assert.ok(events.some((e) => e.text === 'INTENT BROKEN!'));
+  assert.ok(events.some((e) => e.text === 'BURN! -12'));
+
+  // Cinder Bandolier (+2 Burn DoT) on turn start
+  const dotEvents = processTurnStartEffects(state, guard);
+  assert.ok(dotEvents.some((e) => e.text === 'BURN! -7')); // 5 base + 2 Cinder Bandolier
 
   // Chasm edge push check (Stage 1 east border col 8 is 'X' chasm)
   const chasmState = makeState('stage-1');
@@ -99,7 +129,7 @@ function makeState(stageId = 'stage-1') {
   assert.equal(pushChasm.hazardDamage, 24);
 }
 
-// 3. Verify Victory Score consistency with computeExpeditionScore
+// 4. Verify Victory Score consistency with computeExpeditionScore
 {
   const state = makeState('stage-3');
   state.stats.turnsTaken = 6;
@@ -113,8 +143,8 @@ function makeState(stageId = 'stage-1') {
     48 * 2 +
     196 +
     3 * 80 +
-    120; // Par 7 bonus
+    120;
   assert.equal(computeExpeditionScore(state.stats, state.units, state.stage), expected);
 }
 
-console.log('verify-math: all tactical math, cover, hazard, and score invariants passed.');
+console.log('verify-math: all v3 tactical math, flanking, relics, intents, hazard, and score invariants passed.');

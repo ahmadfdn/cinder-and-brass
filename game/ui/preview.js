@@ -65,10 +65,10 @@ export function renderPreviewCard(containerEl, state, viewW = 1280, viewH = 720)
   containerEl.hidden = false;
 
   const cardW = 268;
-  const cardH = hoverPreview ? 152 : 84;
+  const cardH = hoverPreview ? 156 : 84;
   let left = hoverTile.col >= 6 ? x - cardW - 14 : x + metrics.tileW + 14;
   left = Math.max(18, Math.min(viewW - cardW - 18, left));
-  let top = Math.max(92, Math.min(viewH - 146 - cardH, y + 6));
+  let top = Math.max(92, Math.min(viewH - 166 - cardH, y + 6));
 
   containerEl.style.left = `${Math.round(left)}px`;
   containerEl.style.top = `${Math.round(top)}px`;

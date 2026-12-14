@@ -40,7 +40,10 @@ export function renderBattlefield(ctx, viewW, viewH, state, assets, clock) {
   // 4. Translucent Move (blue) & Attack (amber/red) overlays that keep terrain crisp
   drawRangeOverlays(ctx, metrics, state, clock);
 
-  // 5. Hover trajectory, AoE blast zone, & knockback push arrow
+  // 5. Enemy Intent Telegraphs (subtle threat lines showing upcoming enemy attacks)
+  drawEnemyIntents(ctx, metrics, state);
+
+  // 6. Hover trajectory, AoE blast zone, flanking link, & knockback push arrow
   drawHoverTargeting(ctx, metrics, state, clock);
 
   // 6. Units sorted back-to-front by row
@@ -283,6 +286,28 @@ function drawRangeOverlays(ctx, metrics, state, clock) {
   ctx.restore();
 }
 
+function drawEnemyIntents(ctx, metrics, state) {
+  const intents = state.enemyIntents;
+  if (!intents) return;
+  ctx.save();
+  for (const unit of state.units) {
+    if (!unit.alive || unit.faction !== 'enemy') continue;
+    const intent = intents[unit.id];
+    if (!intent) continue;
+    const from = tileToScreen(unit.col, unit.row, metrics);
+    const to = tileToScreen(intent.targetCol, intent.targetRow, metrics);
+    ctx.strokeStyle = 'rgba(236, 88, 72, 0.34)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath();
+    ctx.moveTo(from.cx, from.cy);
+    ctx.quadraticCurveTo((from.cx + to.cx) * 0.5, Math.min(from.cy, to.cy) - 22, to.cx, to.cy);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
 function drawHoverTargeting(ctx, metrics, state, clock) {
   const { hoverTile, activeUnit, selectedSkill, hoverPreview, reachableMoves } = state;
   if (!hoverTile || !activeUnit || activeUnit.faction !== 'player') return;
@@ -345,6 +370,25 @@ function drawHoverTargeting(ctx, metrics, state, clock) {
     ctx.beginPath();
     ctx.arc(cx, cy - 4, 22, 0, Math.PI * 2);
     ctx.stroke();
+
+    if (hoverPreview.isFlanked && hoverPreview.targetUnit) {
+      const target = hoverPreview.targetUnit;
+      for (const ally of state.units) {
+        if (!ally.alive || ally.id === activeUnit.id || ally.faction !== activeUnit.faction) continue;
+        if (Math.abs(ally.col - target.col) + Math.abs(ally.row - target.row) === 1) {
+          const ap = tileToScreen(ally.col, ally.row, metrics);
+          ctx.strokeStyle = 'rgba(116, 238, 174, 0.86)';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(ap.cx, ap.cy);
+          ctx.lineTo(cx, cy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          break;
+        }
+      }
+    }
 
     if (hoverPreview.pushOutcome) {
       const po = hoverPreview.pushOutcome;
@@ -482,6 +526,20 @@ function drawUnits(ctx, metrics, state, assets, clock) {
       ctx.fillStyle = '#bae6ff';
       ctx.font = 'bold 9px system-ui, sans-serif';
       ctx.fillText('GUARD', badgeX + 19, y + 10.5);
+    }
+
+    const intent = unit.faction === 'enemy' ? state.enemyIntents?.[unit.id] : null;
+    if (intent) {
+      const iy = badgeX > x + 4 ? y + 20 : y + 3;
+      ctx.font = 'bold 9.5px system-ui, sans-serif';
+      const iw = Math.max(40, ctx.measureText(intent.shortTag).width + 10);
+      ctx.fillStyle = 'rgba(64, 16, 14, 0.92)';
+      ctx.fillRect(x + 4, iy, iw, 15);
+      ctx.strokeStyle = 'rgba(248, 118, 98, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 4, iy, iw, 15);
+      ctx.fillStyle = '#ffd6ce';
+      ctx.fillText(intent.shortTag, x + 4 + iw * 0.5, iy + 7.5);
     }
 
     ctx.restore();

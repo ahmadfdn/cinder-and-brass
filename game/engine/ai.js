@@ -71,6 +71,35 @@ export function chooseEnemyAction(state, enemy) {
   return bestPlan;
 }
 
+export function computeEnemyIntents(state) {
+  const intents = {};
+  for (const enemy of state.units) {
+    if (!enemy.alive || enemy.faction !== 'enemy') continue;
+    const plan = chooseEnemyAction(state, enemy);
+    if (!plan || !plan.skill || plan.targetCol === null) continue;
+    const target = state.units.find(
+      (u) => u.alive && u.col === plan.targetCol && u.row === plan.targetRow
+    );
+    const simUnit = { ...enemy, col: plan.moveCol, row: plan.moveRow };
+    const preview = computeCombatPreview(state, simUnit, plan.skill, plan.targetCol, plan.targetRow);
+    const icon = plan.skill.kind === 'melee' ? (plan.skill.push > 0 ? '🔨' : '⚔') : '🏹';
+    intents[enemy.id] = {
+      enemyId: enemy.id,
+      skillName: plan.skill.name,
+      kind: plan.skill.kind,
+      push: plan.skill.push || 0,
+      targetUnitId: target?.id ?? null,
+      targetCol: plan.targetCol,
+      targetRow: plan.targetRow,
+      minDmg: preview ? preview.minDmg : plan.skill.minDmg,
+      maxDmg: preview ? preview.maxDmg : plan.skill.maxDmg,
+      aoe: plan.skill.aoeRadius > 0,
+      shortTag: `${icon} ${preview ? preview.minDmg : plan.skill.minDmg}–${preview ? preview.maxDmg : plan.skill.maxDmg}`,
+    };
+  }
+  return intents;
+}
+
 function evaluateTilePosition(grid, pos, enemy, players) {
   let score = 0;
   const meta = getTileMeta(pos.terrain);

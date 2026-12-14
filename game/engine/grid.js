@@ -25,9 +25,9 @@ export function tileKey(col, row) {
 }
 
 export function getBoardMetrics(viewW = 1280, viewH = 720) {
-  const topReserved = 88;
-  const bottomReserved = 132;
-  const sideMargin = 104;
+  const topReserved = 86;
+  const bottomReserved = 158;
+  const sideMargin = 108;
   const availW = viewW - sideMargin * 2;
   const availH = viewH - topReserved - bottomReserved;
   const tileW = Math.floor(Math.min(availW / GRID_COLS, (availH / GRID_ROWS) * 1.48));
@@ -35,7 +35,7 @@ export function getBoardMetrics(viewW = 1280, viewH = 720) {
   const boardW = tileW * GRID_COLS;
   const boardH = tileH * GRID_ROWS;
   const originX = Math.round((viewW - boardW) * 0.5);
-  const originY = Math.round(topReserved + (availH - boardH) * 0.52);
+  const originY = Math.round(topReserved + (availH - boardH) * 0.48);
   return { originX, originY, tileW, tileH, boardW, boardH };
 }
 
@@ -198,6 +198,17 @@ export function hasCoverProtection(grid, attacker, defender, skill) {
     if (towardAttacker > 0) return true;
   }
   return false;
+}
+
+export function isFlankingTarget(units, attacker, defender) {
+  if (!attacker || !defender || attacker.faction === defender.faction) return false;
+  return units.some(
+    (ally) =>
+      ally.alive &&
+      ally.id !== attacker.id &&
+      ally.faction === attacker.faction &&
+      manhattanDist(ally.col, ally.row, defender.col, defender.row) === 1
+  );
 }
 
 export function computePushOutcome(grid, units, originCol, originRow, targetUnit, distance) {

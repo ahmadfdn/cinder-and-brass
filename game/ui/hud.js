@@ -1,8 +1,9 @@
-// HUD renderer: Top Turn Order bar, Bottom Tactical Command dock,
-// Illustrated Campaign War-Table, and Victory/Defeat summary with consistent stats.
+// HUD renderer: Top Turn Order bar, Tactical Relics & Combat Feed Strip, Bottom Command dock,
+// Illustrated Campaign War-Table with Brass Relics & Difficulty, and Victory/Defeat summary.
 
 import { CAMPAIGN_STAGES } from '../engine/terrain.js';
 import { UNIT_CATALOG } from '../engine/units.js';
+import { getEquippedRelics, RELIC_CATALOG } from '../engine/relics.js';
 
 export function renderHud(refs, state) {
   const isBattle = state.screen === 'battle';
@@ -10,18 +11,23 @@ export function renderHud(refs, state) {
   const isSummary = state.screen === 'victory' || state.screen === 'defeat';
 
   refs.topBar.hidden = false;
+  refs.tacticalStrip.hidden = !isBattle;
   refs.bottomDock.hidden = !isBattle;
   refs.campaignOverlay.hidden = !isCampaign;
   refs.summaryOverlay.hidden = !isSummary;
 
   renderTopBar(refs.topBar, state);
-  if (isBattle) renderBottomDock(refs.bottomDock, state);
+  if (isBattle) {
+    renderTacticalStrip(refs.tacticalStrip, state);
+    renderBottomDock(refs.bottomDock, state);
+  }
   if (isCampaign) renderCampaignMap(refs.campaignOverlay, state);
   if (isSummary) renderSummaryScreen(refs.summaryOverlay, state);
 }
 
 function renderTopBar(el, state) {
-  const { stage, turnNumber, turnOrder, activeUnitId, units, muted, screen } = state;
+  const { stage, turnNumber, turnOrder, activeUnitId, units, muted, screen, difficulty } = state;
+  const diffLabel = difficulty === 'ironclad' ? ' • Ironclad' : '';
   const orderChips = turnOrder
     .map((id) => units.find((u) => u.id === id))
     .filter((u) => u && u.alive)
@@ -43,7 +49,7 @@ function renderTopBar(el, state) {
   el.innerHTML = `
     <div class="brand-cluster">
       <div class="brand-title">CINDER &amp; BRASS</div>
-      <div class="stage-meta">Stage ${stage.number}/3 • ${escapeHtml(stage.name)} • Turn ${turnNumber}</div>
+      <div class="stage-meta">Stage ${stage.number}/3 • ${escapeHtml(stage.name)} • Turn ${turnNumber}${diffLabel}</div>
     </div>
     <div class="turn-order-rail" aria-label="Turn Order">
       ${orderChips || '<span class="rail-empty">Expedition Standby</span>'}
@@ -53,6 +59,19 @@ function renderTopBar(el, state) {
       <button class="hud-btn" data-action="restart">Reset</button>
       <button class="hud-btn" data-action="mute">${muted ? 'SFX Off' : 'SFX On'}</button>
     </div>
+  `;
+}
+
+function renderTacticalStrip(el, state) {
+  const relics = getEquippedRelics(state.equippedRelics || []);
+  const relicHtml = relics.length > 0
+    ? relics.map((r) => `<span class="strip-relic" title="${escapeHtml(r.description)}">⚙ ${escapeHtml(r.name)} (${escapeHtml(r.shortTag)})</span>`).join('')
+    : '<span class="strip-relic">No Brass Relics Equipped</span>';
+
+  const feedText = state.combatFeed || 'Select a blue tile to move or hover an enemy to preview damage & modifiers.';
+  el.innerHTML = `
+    <div class="strip-relics">${relicHtml}</div>
+    <div class="strip-feed">${escapeHtml(feedText)}</div>
   `;
 }
 
@@ -147,6 +166,17 @@ function renderCampaignMap(el, state) {
     `;
   }).join('');
 
+  const equippedIds = state.equippedRelics || [];
+  const relicCards = RELIC_CATALOG.map((r) => {
+    const active = equippedIds.includes(r.id);
+    return `
+      <button class="relic-btn ${active ? 'equipped' : ''}" data-relic-id="${r.id}" title="${escapeHtml(r.description)}">
+        <span class="relic-name">⚙ ${escapeHtml(r.name)}</span>
+        <span class="relic-tag">${escapeHtml(r.shortTag)}</span>
+      </button>
+    `;
+  }).join('');
+
   const squadCards = ['warden', 'marksman', 'alchemist']
     .map((key) => UNIT_CATALOG[key])
     .map((u) => `
@@ -161,6 +191,8 @@ function renderCampaignMap(el, state) {
     `)
     .join('');
 
+  const isIronclad = state.difficulty === 'ironclad';
+
   el.innerHTML = `
     <div class="modal-panel campaign-panel">
       <div class="panel-header">
@@ -168,9 +200,19 @@ function renderCampaignMap(el, state) {
           <h1>Canyon Expedition War-Table</h1>
           <p class="panel-lead">Advance through 3 fortified canyon sectors to topple the Furnace Juggernaut inside Brass Furnace Citadel.</p>
         </div>
-        <div class="campaign-progress">Sectors Cleared: ${state.clearedStages.length} / 3 • Total Score: ${state.campaignScore}</div>
+        <div class="header-right-controls">
+          <div class="diff-toggle" role="group" aria-label="Difficulty">
+            <button class="diff-btn ${!isIronclad ? 'active' : ''}" data-difficulty="standard">Standard</button>
+            <button class="diff-btn ${isIronclad ? 'active' : ''}" data-difficulty="ironclad">Ironclad (+20% HP)</button>
+          </div>
+          <div class="campaign-progress">Sectors Cleared: ${state.clearedStages.length} / 3 • Total Score: ${state.campaignScore}</div>
+        </div>
       </div>
       <div class="stage-track">${stageCards}</div>
+      <div class="armory-row">
+        <span class="armory-label">Brass Relics (${equippedIds.length}/2):</span>
+        <div class="armory-pills">${relicCards}</div>
+      </div>
       <h2 class="squad-heading">Vanguard Squad</h2>
       <div class="squad-row">${squadCards}</div>
     </div>
@@ -193,6 +235,8 @@ function renderSummaryScreen(el, state) {
   const rankLabel = isVictory
     ? (state.stats.turnsTaken <= state.stage.parTurns && survivors.length === 3 ? 'S-RANK TACTICIAN' : 'A-RANK VICTORY')
     : 'REDEPLOY';
+
+  const relicsText = getEquippedRelics(state.equippedRelics || []).map((r) => r.name).join(' + ') || 'None';
 
   const survivorChips = survivors
     .map((u) => {
@@ -220,7 +264,7 @@ function renderSummaryScreen(el, state) {
       </div>
       <h1>${escapeHtml(title)}</h1>
       <p class="panel-lead">${isVictory
-        ? `Hostile garrison neutralized in ${state.stats.turnsTaken} turns (Par ${state.stage.parTurns}).`
+        ? `Hostile garrison neutralized in ${state.stats.turnsTaken} turns (Par ${state.stage.parTurns}) • Relics: ${escapeHtml(relicsText)}.`
         : 'Regroup at the expedition camp and redeploy your vanguard.'}</p>
       <div class="stat-grid">
         <div class="stat-box"><span>Expedition Score</span><strong>${state.stats.score}</strong></div>

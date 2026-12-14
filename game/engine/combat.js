@@ -1,12 +1,14 @@
-// Deterministic turn order, combat math preview, skill resolution, hazard interactions, and expedition scoring.
+// Deterministic turn order, combat math preview, skill resolution, flanking, relics, hazards, and score.
 
 import { getTileMeta, igniteTileToEmber } from './terrain.js';
+import { getRelicModifiers } from './relics.js';
 import {
   computePushOutcome,
   getAoeFootprint,
   getEffectiveRange,
   getUnitAt,
   hasCoverProtection,
+  isFlankingTarget,
 } from './grid.js';
 
 export function createRng(seed = 42) {
@@ -52,6 +54,9 @@ export function computeCombatPreview(state, attacker, skill, targetCol, targetRo
   const attackerTile = grid[attacker.row]?.[attacker.col];
   const attackerTerrain = getTileMeta(attackerTile?.terrain);
   const rangeInfo = getEffectiveRange(grid, attacker, skill);
+  const relicMods = attacker.faction === 'player'
+    ? getRelicModifiers(state.equippedRelics || [])
+    : getRelicModifiers([]);
 
   if (skill.kind === 'buff' || skill.kind === 'heal') {
     const recipient = targetUnit ?? attacker;
@@ -82,6 +87,8 @@ export function computeCombatPreview(state, attacker, skill, targetCol, targetRo
       aoeTiles: [{ col: recipient.col, row: recipient.row }],
       pushOutcome: null,
       inCover: false,
+      isFlanked: false,
+      breaksIntent: false,
       highGroundBonus: false,
     };
   }
@@ -93,17 +100,26 @@ export function computeCombatPreview(state, attacker, skill, targetCol, targetRo
 
   let dmgMult = 1;
   let hitChance = skill.baseHit;
+  let critChance = skill.critChance ?? 10;
   const modifiers = [];
 
   if (attackerTerrain.dmgMod > 0) {
     dmgMult += attackerTerrain.dmgMod;
     modifiers.push({ label: '+20% High Ground', tone: 'positive' });
+    if (relicMods.highGroundDmgBonus > 0) {
+      dmgMult += relicMods.highGroundDmgBonus;
+      modifiers.push({ label: '+10% Sunstone Lens', tone: 'positive' });
+    }
+    if (relicMods.critBonus > 0) {
+      critChance += relicMods.critBonus;
+    }
   }
   if (rangeInfo.highGroundBonus) {
     modifiers.push({ label: '+1 Range (High)', tone: 'positive' });
   }
 
   let inCover = false;
+  let isFlanked = false;
   if (primaryTarget) {
     inCover = hasCoverProtection(grid, attacker, primaryTarget, skill);
     if (inCover) {
@@ -114,9 +130,17 @@ export function computeCombatPreview(state, attacker, skill, targetCol, targetRo
       modifiers.push({ label: 'Ignores Cover', tone: 'info' });
     }
 
+    isFlanked = isFlankingTarget(units, attacker, primaryTarget);
+    if (isFlanked) {
+      dmgMult += 0.15;
+      hitChance += 10;
+      modifiers.push({ label: '+15% Flank', tone: 'positive' });
+    }
+
     if (skill.burningComboBonus && primaryTarget.burnTurns > 0) {
-      dmgMult += skill.burningComboBonus;
-      modifiers.push({ label: '+20% Burn Combo', tone: 'combo' });
+      const comboBonus = skill.burningComboBonus + relicMods.burnComboBonus;
+      dmgMult += comboBonus;
+      modifiers.push({ label: `+${Math.round(comboBonus * 100)}% Burn Combo`, tone: 'combo' });
     }
 
     if (primaryTarget.shieldTurns > 0) {
@@ -133,22 +157,30 @@ export function computeCombatPreview(state, attacker, skill, targetCol, targetRo
 
   let pushOutcome = null;
   let bonusHazardDmg = 0;
+  let breaksIntent = false;
   if (skill.push > 0 && primaryTarget) {
     const pushOriginCol = skill.aoeRadius > 0 ? targetCol : attacker.col;
     const pushOriginRow = skill.aoeRadius > 0 ? targetRow : attacker.row;
     pushOutcome = computePushOutcome(grid, units, pushOriginCol, pushOriginRow, primaryTarget, skill.push);
     if (pushOutcome) {
+      const relicPush = attacker.faction === 'player' ? relicMods.pushHazardBonus : 0;
       if (pushOutcome.effect === 'ember') {
-        bonusHazardDmg = pushOutcome.hazardDamage;
+        bonusHazardDmg = pushOutcome.hazardDamage + relicPush;
         modifiers.push({ label: `+${bonusHazardDmg} Ember Burn`, tone: 'combo' });
       } else if (pushOutcome.effect === 'chasm') {
-        bonusHazardDmg = pushOutcome.hazardDamage;
+        bonusHazardDmg = pushOutcome.hazardDamage + relicPush;
         modifiers.push({ label: `+${bonusHazardDmg} Cliff Fall`, tone: 'combo' });
       } else if (pushOutcome.effect === 'collision') {
-        bonusHazardDmg = pushOutcome.hazardDamage;
+        bonusHazardDmg = pushOutcome.hazardDamage + relicPush;
         modifiers.push({ label: `+${bonusHazardDmg} Slam`, tone: 'combo' });
       } else {
         modifiers.push({ label: `Push ${skill.push} Tile`, tone: 'info' });
+      }
+
+      const enemyIntent = state.enemyIntents?.[primaryTarget.id];
+      if (enemyIntent && enemyIntent.kind === 'melee') {
+        breaksIntent = true;
+        modifiers.push({ label: 'Breaks Intent!', tone: 'combo' });
       }
     }
   }
@@ -173,7 +205,7 @@ export function computeCombatPreview(state, attacker, skill, targetCol, targetRo
     expectedDmg: Math.round((totalMin + totalMax) * 0.5),
     hitChance,
     grazeChance,
-    critChance: skill.critChance ?? 10,
+    critChance,
     modifiers,
     summaryLine: `${totalMin === totalMax ? totalMin : `${totalMin}–${totalMax}`} DMG • ${hitChance}% HIT`,
     projectedHpMin: primaryTarget ? Math.max(0, currentHp - totalMax) : 0,
@@ -182,6 +214,8 @@ export function computeCombatPreview(state, attacker, skill, targetCol, targetRo
     aoeTiles,
     pushOutcome,
     inCover,
+    isFlanked,
+    breaksIntent,
     highGroundBonus: attackerTerrain.dmgMod > 0 || rangeInfo.highGroundBonus,
   };
 }
@@ -208,7 +242,10 @@ export function applyTileEntryHazard(state, unit, events) {
   const tile = state.grid[unit.row]?.[unit.col];
   if (!tile || tile.terrain !== 'ember' || !unit.alive) return;
   const emberMeta = getTileMeta('ember');
-  const dmg = applyDamageToUnit(state, unit, emberMeta.hazardDamage, true);
+  const relicMods = unit.faction === 'enemy'
+    ? getRelicModifiers(state.equippedRelics || [])
+    : getRelicModifiers([]);
+  const dmg = applyDamageToUnit(state, unit, emberMeta.hazardDamage + relicMods.pushHazardBonus, true);
   unit.burnTurns = Math.max(unit.burnTurns, emberMeta.burnTurns);
   events.push({
     type: 'burn',
@@ -232,7 +269,10 @@ export function processTurnStartEffects(state, unit) {
   }
 
   if (unit.burnTurns > 0) {
-    const burnDmg = getTileMeta('ember').burnDamage;
+    const relicMods = unit.faction === 'enemy'
+      ? getRelicModifiers(state.equippedRelics || [])
+      : getRelicModifiers([]);
+    const burnDmg = getTileMeta('ember').burnDamage + relicMods.burnDotBonus;
     const dealt = applyDamageToUnit(state, unit, burnDmg, true);
     unit.burnTurns -= 1;
     events.push({
@@ -259,6 +299,10 @@ export function resolveSkillAction(state, attacker, skill, targetCol, targetRow,
   const preview = computeCombatPreview(state, attacker, skill, targetCol, targetRow);
   const events = [];
   if (!preview) return { events, preview: null };
+
+  const relicMods = attacker.faction === 'player'
+    ? getRelicModifiers(state.equippedRelics || [])
+    : getRelicModifiers([]);
 
   attacker.facing = targetCol === attacker.col ? attacker.facing : Math.sign(targetCol - attacker.col);
   attacker.hasActed = true;
@@ -387,18 +431,20 @@ export function resolveSkillAction(state, attacker, skill, targetCol, targetRow,
       const pushRes = computePushOutcome(state.grid, state.units, originC, originR, defender, skill.push);
       if (pushRes) {
         if (attacker.faction === 'player') state.stats.pushesLanded += 1;
+        const brokenIntent = targetPreview.breaksIntent;
         defender.col = pushRes.toCol;
         defender.row = pushRes.toRow;
         events.push({
           type: 'push',
           col: defender.col,
           row: defender.row,
-          text: 'SHIELD PUSH!',
+          text: brokenIntent ? 'INTENT BROKEN!' : 'SHIELD PUSH!',
           color: '#73d9ff',
         });
 
+        const relicPush = attacker.faction === 'player' ? relicMods.pushHazardBonus : 0;
         if (pushRes.effect === 'ember') {
-          const burnDealt = applyDamageToUnit(state, defender, pushRes.hazardDamage, true);
+          const burnDealt = applyDamageToUnit(state, defender, pushRes.hazardDamage + relicPush, true);
           defender.burnTurns = Math.max(defender.burnTurns, 2);
           events.push({
             type: 'burn',
@@ -408,7 +454,7 @@ export function resolveSkillAction(state, attacker, skill, targetCol, targetRow,
             color: '#ff8a2b',
           });
         } else if (pushRes.effect === 'chasm') {
-          const fallDealt = applyDamageToUnit(state, defender, pushRes.hazardDamage, true);
+          const fallDealt = applyDamageToUnit(state, defender, pushRes.hazardDamage + relicPush, true);
           events.push({
             type: 'chasm',
             col: defender.col,
@@ -417,7 +463,7 @@ export function resolveSkillAction(state, attacker, skill, targetCol, targetRow,
             color: '#ff4f4f',
           });
         } else if (pushRes.effect === 'collision') {
-          const slamDealt = applyDamageToUnit(state, defender, pushRes.hazardDamage, true);
+          const slamDealt = applyDamageToUnit(state, defender, pushRes.hazardDamage + relicPush, true);
           events.push({
             type: 'collision',
             col: defender.col,

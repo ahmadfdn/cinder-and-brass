@@ -1,7 +1,8 @@
-// Main tactical game loop, input controller, AI turn sequencer, and deterministic shot staging.
+// Main tactical game loop, input controller, AI turn sequencer, intents, relics, and deterministic shot staging.
 
 import { CAMPAIGN_STAGES, createBoardGrid, getStageById } from './engine/terrain.js';
 import { createUnitInstance } from './engine/units.js';
+import { getRelicModifiers } from './engine/relics.js';
 import {
   computeAttackTargets,
   computeReachableMoves,
@@ -20,7 +21,7 @@ import {
   processTurnStartEffects,
   resolveSkillAction,
 } from './engine/combat.js';
-import { chooseEnemyAction } from './engine/ai.js';
+import { chooseEnemyAction, computeEnemyIntents } from './engine/ai.js';
 import {
   isMuted,
   playBurnSizzle,
@@ -55,6 +56,7 @@ const ctx = canvas.getContext('2d');
 const previewCardEl = document.getElementById('preview-card');
 const hudRefs = {
   topBar: document.getElementById('top-bar'),
+  tacticalStrip: document.getElementById('tactical-strip'),
   bottomDock: document.getElementById('bottom-dock'),
   campaignOverlay: document.getElementById('campaign-overlay'),
   summaryOverlay: document.getElementById('summary-overlay'),
@@ -102,6 +104,10 @@ const state = {
   turnNumber: 1,
   aiBusy: false,
   muted: isMuted(),
+  difficulty: 'standard',
+  equippedRelics: ['sunstone-lens', 'bellows-gauntlet'],
+  enemyIntents: {},
+  combatFeed: '',
   unlockedStages: ['stage-1'],
   clearedStages: [],
   campaignScore: 0,
@@ -131,6 +137,22 @@ function startStage(stageId, options = {}) {
     ...stage.playerSpawns.map((s, idx) => createUnitInstance(s, `ally-${s.classId}-${idx}`)),
     ...stage.enemySpawns.map((s, idx) => createUnitInstance(s, `enemy-${s.classId}-${idx}`)),
   ];
+
+  if (state.difficulty === 'ironclad') {
+    for (const u of state.units) {
+      if (u.faction === 'enemy') {
+        u.maxHp = Math.round(u.maxHp * 1.2);
+        u.hp = u.maxHp;
+      }
+    }
+  }
+
+  const relicMods = getRelicModifiers(state.equippedRelics);
+  if (relicMods.startingWardenShield > 0) {
+    const warden = state.units.find((u) => u.classId === 'warden');
+    if (warden) warden.shieldTurns = relicMods.startingWardenShield;
+  }
+
   state.turnOrder = buildTurnOrder(state.units);
   state.turnNumber = 1;
   state.aiBusy = false;
@@ -140,6 +162,7 @@ function startStage(stageId, options = {}) {
   state.vfx = [];
   state.callouts = [];
   state.rng = createRng(seedParam);
+  state.combatFeed = `${stage.name} deployed — inspect enemy intents and terrain modifiers.`;
   state.stats = {
     turnsTaken: 1,
     damageDealt: 0,
@@ -152,6 +175,7 @@ function startStage(stageId, options = {}) {
     enemiesDefeated: 0,
     score: 0,
   };
+  state.enemyIntents = computeEnemyIntents(state);
   activateUnit(state.turnOrder[0], false);
   syncAllUi();
 }
@@ -192,12 +216,14 @@ function recomputeActiveOverlays() {
   if (!unit || unit.faction !== 'player' || state.aiBusy || state.screen !== 'battle') {
     state.reachableMoves = new Map();
     state.attackTargets = null;
+    state.enemyIntents = computeEnemyIntents(state);
     return;
   }
   state.reachableMoves = computeReachableMoves(state.grid, state.units, unit);
   state.attackTargets = state.selectedSkill && !unit.hasActed
     ? computeAttackTargets(state.grid, state.units, unit, state.selectedSkill)
     : null;
+  state.enemyIntents = computeEnemyIntents(state);
   updateHoverState();
 }
 
@@ -353,6 +379,7 @@ async function runEnemyTurn(enemy) {
 
   if (enemy.alive && plan?.skill && plan.targetCol !== null) {
     const { events } = resolveSkillAction(state, enemy, plan.skill, plan.targetCol, plan.targetRow, state.rng);
+    state.combatFeed = `${enemy.name} used ${plan.skill.name}: ${events.map((e) => e.text).join(' • ') || 'Resolved'}`;
     addSkillVfx(enemy, plan.skill, plan.targetCol, plan.targetRow);
     emitCombatEvents(events);
     playSkillSound(plan.skill, events);
@@ -408,9 +435,9 @@ function handleCanvasClick(evt) {
 
   const key = tileKey(tile.col, tile.row);
 
-  // 1. Confirm Attack / Skill if targetable
   if (state.selectedSkill && !active.hasActed && state.attackTargets?.targetableTiles.has(key)) {
     const { events } = resolveSkillAction(state, active, state.selectedSkill, tile.col, tile.row, state.rng);
+    state.combatFeed = `${active.name} → ${state.selectedSkill.name}: ${events.map((e) => e.text).join(' • ') || 'Resolved'}`;
     addSkillVfx(active, state.selectedSkill, tile.col, tile.row);
     emitCombatEvents(events);
     playSkillSound(state.selectedSkill, events);
@@ -424,12 +451,12 @@ function handleCanvasClick(evt) {
     return;
   }
 
-  // 2. Move if tile is reachable blue move tile
   if (!active.hasMoved && state.reachableMoves.has(key)) {
     active.facing = tile.col === active.col ? active.facing : Math.sign(tile.col - active.col);
     active.col = tile.col;
     active.row = tile.row;
     active.hasMoved = true;
+    state.combatFeed = `${active.name} repositioned to (${tile.col + 1},${tile.row + 1}).`;
     playMoveStep();
     const hazardEvents = [];
     applyTileEntryHazard(state, active, hazardEvents);
@@ -460,6 +487,8 @@ function wireEvents() {
     const action = btn.dataset.action;
     const skillId = btn.dataset.skillId;
     const deployStage = btn.dataset.deployStage;
+    const relicId = btn.dataset.relicId;
+    const difficulty = btn.dataset.difficulty;
 
     if (action === 'campaign') {
       state.screen = state.screen === 'campaign' ? 'battle' : 'campaign';
@@ -482,6 +511,18 @@ function wireEvents() {
       }
     } else if (deployStage) {
       startStage(deployStage, { screen: 'battle' });
+    } else if (relicId) {
+      const idx = state.equippedRelics.indexOf(relicId);
+      if (idx !== -1) {
+        state.equippedRelics.splice(idx, 1);
+      } else {
+        if (state.equippedRelics.length >= 2) state.equippedRelics.shift();
+        state.equippedRelics.push(relicId);
+      }
+      syncAllUi();
+    } else if (difficulty) {
+      state.difficulty = difficulty;
+      syncAllUi();
     }
   });
 
@@ -520,8 +561,10 @@ function wireEvents() {
 
 function applyShotStage(shot) {
   if (shot === 'combat-preview') {
-    // Shot 1 (Cover): Mid-turn Sunspire Outpost with active Volt Marksman on High Ground
-    // showing blue Move + amber Attack overlays and live Hover Preview vs covered Rift Arbalest.
+    // Shot 1 (Cover): Mid-turn Sunspire Outpost with active Volt Marksman on High Ground,
+    // Brass Relics equipped, Enemy Intent telegraphs visible, and live Hover Preview vs covered Rift Arbalest.
+    state.equippedRelics = ['sunstone-lens', 'bellows-gauntlet'];
+    state.difficulty = 'standard';
     startStage('stage-1', { screen: 'battle' });
     state.turnNumber = 2;
     state.stats.turnsTaken = 2;
@@ -537,17 +580,19 @@ function applyShotStage(shot) {
     alchemist.col = 2; alchemist.row = 4; alchemist.hp = 46;
     raiderA.col = 5; raiderA.row = 2; raiderA.hp = 34; raiderA.burnTurns = 2;
     raiderB.col = 6; raiderB.row = 4; raiderB.hp = 46;
-    // Place Rift Arbalest directly behind Stone Cover at (4,0) so cover modifier triggers organically
     arbalest.col = 5; arbalest.row = 0; arbalest.hp = 30;
 
     state.activeUnitId = marksman.id;
-    state.selectedSkill = marksman.skills[0]; // Voltaic Shot
+    state.selectedSkill = marksman.skills[0];
+    state.combatFeed = 'Ember Alchemist scorched Iron Raider (BURN 2T) • Hover Rift Arbalest to preview shot.';
     recomputeActiveOverlays();
     state.hoverTile = { col: 5, row: 0 };
     updateHoverState();
     syncAllUi();
   } else if (shot === 'tactics-combo') {
-    // Shot 2: Boss Citadel mid-action Shield Push into Ember + Furnace Juggernaut + Cover Miss
+    // Shot 2: Boss Citadel mid-action Shield Push breaking enemy melee intent into Ember + Furnace Juggernaut Boss
+    state.equippedRelics = ['sunstone-lens', 'bellows-gauntlet'];
+    state.difficulty = 'standard';
     startStage('stage-3', { screen: 'battle' });
     state.turnNumber = 3;
     state.stats.turnsTaken = 3;
@@ -565,32 +610,35 @@ function applyShotStage(shot) {
     guard.col = 3; guard.row = 1; guard.hp = 38;
     arbalest.col = 7; arbalest.row = 0; arbalest.hp = 32;
 
+    state.enemyIntents = computeEnemyIntents(state);
     state.activeUnitId = warden.id;
-    const bash = warden.skills[1]; // Bulwark Bash (Push 1) -> pushes Crucible Guard into (4,1) Ember!
+    const bash = warden.skills[1]; // Bulwark Bash (Push 1) -> pushes Crucible Guard into (4,1) Ember (+4 Bellows Gauntlet!)
     const { events } = resolveSkillAction(state, warden, bash, guard.col, guard.row, createRng(19), 'hit');
     addSkillVfx(warden, bash, guard.col, guard.row, true);
     state.vfx.push({ kind: 'push', fromCol: 3, fromRow: 1, toCol: 4, toRow: 1, life: 999 });
     state.vfx.push({ kind: 'ring', col: 4, row: 1, color: '#ff7b29', radius: 32, life: 999 });
     emitCombatEvents(events, true);
 
-    // Recent deflected bolt behind Stone Cover at (1,2)
     emitCombatEvents([
       { type: 'miss', col: marksman.col, row: marksman.row, text: 'MISSED (COVER)', color: '#d4dce6' },
     ], true);
 
+    state.combatFeed = 'Bastion Warden → Bulwark Bash: INTENT BROKEN! Crucible Guard pushed into Ember (-12 Burn).';
     state.selectedSkill = warden.skills[0];
     state.hoverTile = null;
     recomputeActiveOverlays();
     syncAllUi();
   } else if (shot === 'campaign-map') {
-    // Shot 3: Stage progression / Squad Deployment view toward Brass Furnace Citadel Boss
+    state.equippedRelics = ['sunstone-lens', 'bellows-gauntlet'];
+    state.difficulty = 'standard';
     startStage('stage-3', { screen: 'campaign' });
     state.clearedStages = ['stage-1', 'stage-2'];
     state.unlockedStages = ['stage-1', 'stage-2', 'stage-3'];
     state.campaignScore = 980;
     syncAllUi();
   } else if (shot === 'victory') {
-    // Shot 4: Victory / Expedition Complete summary over conquered Brass Furnace Citadel
+    state.equippedRelics = ['sunstone-lens', 'bellows-gauntlet'];
+    state.difficulty = 'standard';
     startStage('stage-3', { screen: 'battle' });
     state.turnNumber = 6;
     state.stats = {
@@ -621,7 +669,8 @@ function applyShotStage(shot) {
     state.screen = 'victory';
     syncAllUi();
   } else if (shot === 'worst') {
-    // Break-UI stress-test fixture: extreme numbers, edge tooltip clamping, and status badges
+    state.equippedRelics = ['sunstone-lens', 'cinder-bandolier'];
+    state.difficulty = 'ironclad';
     startStage('stage-3', { screen: 'battle' });
     state.turnNumber = 42;
     state.stats.turnsTaken = 42;
@@ -639,6 +688,7 @@ function applyShotStage(shot) {
     jugg.maxHp = 9999;
     state.activeUnitId = marksman.id;
     state.selectedSkill = marksman.skills[0];
+    state.combatFeed = 'Stress-test feed: Volt Marksman engaged Furnace Juggernaut with 1284 HP and extreme modifier stacks.';
     recomputeActiveOverlays();
     state.hoverTile = { col: 7, row: 0 };
     updateHoverState();

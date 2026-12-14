@@ -197,15 +197,22 @@ async function main() {
             issues.push('Viewport scroll overflow: ' + doc.scrollWidth + 'x' + doc.scrollHeight);
           }
           const topBar = document.getElementById('top-bar');
+          const strip = document.getElementById('tactical-strip');
           const bottomDock = document.getElementById('bottom-dock');
           const preview = document.getElementById('preview-card');
           if (topBar && topBar.scrollWidth > topBar.clientWidth + 1) {
             issues.push('Top bar horizontal overflow');
           }
+          if (strip && !strip.hidden && strip.scrollWidth > strip.clientWidth + 1) {
+            issues.push('Tactical strip horizontal overflow');
+          }
           if (bottomDock && !bottomDock.hidden && bottomDock.scrollWidth > bottomDock.clientWidth + 1) {
             issues.push('Bottom dock horizontal overflow');
           }
           const overlap = (a, b) => a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
+          if (strip && !strip.hidden && bottomDock && !bottomDock.hidden && overlap(strip.getBoundingClientRect(), bottomDock.getBoundingClientRect())) {
+            issues.push('Tactical strip overlaps bottom dock');
+          }
           if (preview && !preview.hidden) {
             const pr = preview.getBoundingClientRect();
             if (pr.left < 0 || pr.right > 1280 || pr.top < 0 || pr.bottom > 720) {
@@ -213,6 +220,9 @@ async function main() {
             }
             if (topBar && overlap(pr, topBar.getBoundingClientRect())) {
               issues.push('Preview card overlaps top bar');
+            }
+            if (strip && !strip.hidden && overlap(pr, strip.getBoundingClientRect())) {
+              issues.push('Preview card overlaps tactical strip');
             }
             if (bottomDock && !bottomDock.hidden && overlap(pr, bottomDock.getBoundingClientRect())) {
               issues.push('Preview card overlaps bottom dock');
