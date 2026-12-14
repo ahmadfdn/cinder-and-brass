@@ -213,6 +213,10 @@ async function main() {
           if (strip && !strip.hidden && bottomDock && !bottomDock.hidden && overlap(strip.getBoundingClientRect(), bottomDock.getBoundingClientRect())) {
             issues.push('Tactical strip overlaps bottom dock');
           }
+          const modal = document.querySelector('.campaign-panel, .summary-panel');
+          if (modal && !modal.closest('[hidden]') && modal.scrollHeight > modal.clientHeight + 2) {
+            issues.push('Modal vertical overflow: ' + modal.scrollHeight + '>' + modal.clientHeight);
+          }
           if (preview && !preview.hidden) {
             const pr = preview.getBoundingClientRect();
             if (pr.left < 0 || pr.right > 1280 || pr.top < 0 || pr.bottom > 720) {

@@ -357,6 +357,7 @@ export function createUnitInstance(spawn, id, customName) {
     hasActed: false,
     burnTurns: 0,
     shieldTurns: 0,
+    phaseTwo: false,
     cooldowns: {},
     skills: def.skills.map((skill) => ({ ...skill })),
     alive: true,

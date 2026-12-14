@@ -79,6 +79,16 @@ export function playCliffFall() {
   tone(290, 58, 0.34, 'triangle', 0.16);
 }
 
+export function playKegBlast() {
+  tone(140, 38, 0.34, 'sawtooth', 0.2);
+  tone(320, 72, 0.24, 'square', 0.12, 0.03);
+}
+
+export function playBossOverheat() {
+  tone(110, 340, 0.36, 'sawtooth', 0.14);
+  tone(220, 520, 0.28, 'triangle', 0.1, 0.05);
+}
+
 export function playTurnChime(isPlayer) {
   if (isPlayer) {
     tone(523.25, 659.25, 0.14, 'triangle', 0.08);

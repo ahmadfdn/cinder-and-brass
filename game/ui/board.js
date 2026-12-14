@@ -220,6 +220,70 @@ function drawGridTiles(ctx, metrics, state, clock) {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('CHASM 24', cx, cy);
+      } else if (tile.terrain === 'keg') {
+        const pulse = 0.82 + 0.18 * Math.sin(clock * 5.2 + col + row);
+        ctx.fillStyle = 'rgba(28, 16, 10, 0.34)';
+        ctx.fillRect(rx, ry, rw, rh);
+        // Sculpted Volatile Brass Cinder Keg barrel
+        ctx.fillStyle = 'rgba(8, 5, 4, 0.56)';
+        ctx.beginPath();
+        ctx.ellipse(cx + 2, cy + 12, 16, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const barrelG = ctx.createLinearGradient(cx - 14, cy - 16, cx + 14, cy + 12);
+        barrelG.addColorStop(0, '#c88c3e');
+        barrelG.addColorStop(0.5, '#925824');
+        barrelG.addColorStop(1, '#583014');
+        ctx.fillStyle = barrelG;
+        ctx.fillRect(cx - 13, cy - 12, 26, 23);
+        ctx.strokeStyle = '#f2bf6c';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(cx - 13, cy - 12, 26, 23);
+        // Brass hoop bands & glowing amber powder core
+        ctx.fillStyle = '#e8b664';
+        ctx.fillRect(cx - 14, cy - 7, 28, 3);
+        ctx.fillRect(cx - 14, cy + 4, 28, 3);
+        ctx.fillStyle = `rgba(255, 134, 38, ${0.88 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff0a8';
+        ctx.beginPath();
+        ctx.arc(cx, cy - 14, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(22, 12, 7, 0.92)';
+        ctx.fillRect(cx - 24, ry + rh - 15, 48, 13);
+        ctx.strokeStyle = 'rgba(255, 164, 72, 0.72)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx - 24, ry + rh - 15, 48, 13);
+        ctx.fillStyle = '#ffd18a';
+        ctx.font = 'bold 9px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('KEG 16', cx, ry + rh - 8.5);
+      }
+
+      if (tile.erupting) {
+        const ep = 0.72 + 0.28 * Math.sin(clock * 6.4 + col * 0.9 + row);
+        ctx.strokeStyle = `rgba(255, 108, 38, ${0.9 * ep})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 2, rw * 0.34, rh * 0.24, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(255, 86, 24, ${0.22 * ep})`;
+        ctx.fill();
+        if (!getUnitAt(state.units, col, row)) {
+          ctx.fillStyle = 'rgba(72, 18, 8, 0.94)';
+          ctx.fillRect(cx - 27, cy - 8, 54, 14);
+          ctx.strokeStyle = '#ff8e42';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx - 27, cy - 8, 54, 14);
+          ctx.fillStyle = '#ffd6a1';
+          ctx.font = 'bold 9px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('ERUPT 1T', cx, cy - 1);
+        }
       }
 
       // Crisp dark-etched + warm brass grid separator so tiles stay clear on sunlit stone
@@ -345,6 +409,29 @@ function drawHoverTargeting(ctx, metrics, state, clock) {
       ctx.fillRect(pt.x + 5, pt.y + 5, tileW - 10, tileH - 10);
     }
 
+    if (hoverPreview.chainTiles && hoverPreview.chainTiles.length > 0) {
+      for (const ct of hoverPreview.chainTiles) {
+        const pt = tileToScreen(ct.col, ct.row, metrics);
+        ctx.fillStyle = 'rgba(255, 138, 44, 0.24)';
+        ctx.fillRect(pt.x + 4, pt.y + 4, tileW - 8, tileH - 8);
+        ctx.strokeStyle = 'rgba(255, 186, 86, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(pt.x + 4, pt.y + 4, tileW - 8, tileH - 8);
+      }
+      for (const link of hoverPreview.kegChain?.links || []) {
+        const a = tileToScreen(link.fromCol, link.fromRow, metrics);
+        const b = tileToScreen(link.toCol, link.toRow, metrics);
+        ctx.strokeStyle = '#ffd16e';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(a.cx, a.cy);
+        ctx.lineTo(b.cx, b.cy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
     const from = tileToScreen(activeUnit.col, activeUnit.row, metrics);
     const arcColor = selectedSkill.kind === 'heal' ? '#7ff5b4' : '#ffd16e';
     ctx.strokeStyle = selectedSkill.kind === 'heal' ? 'rgba(127, 245, 180, 0.35)' : 'rgba(255, 194, 86, 0.35)';
@@ -424,12 +511,13 @@ function drawUnits(ctx, metrics, state, assets, clock) {
     ctx.save();
     // Contact shadow & Boss molten floor aura
     if (unit.isBoss) {
-      const bossGlow = ctx.createRadialGradient(cx, y + tileH * 0.72 + liftY, 4, cx, y + tileH * 0.72 + liftY, tileW * 0.48);
-      bossGlow.addColorStop(0, 'rgba(255, 136, 40, 0.5)');
+      const glowMult = unit.phaseTwo ? 0.72 : 0.5;
+      const bossGlow = ctx.createRadialGradient(cx, y + tileH * 0.72 + liftY, 4, cx, y + tileH * 0.72 + liftY, tileW * 0.5);
+      bossGlow.addColorStop(0, `rgba(255, 128, 36, ${glowMult})`);
       bossGlow.addColorStop(1, 'rgba(255, 80, 20, 0)');
       ctx.fillStyle = bossGlow;
       ctx.beginPath();
-      ctx.ellipse(cx, y + tileH * 0.72 + liftY, tileW * 0.48, tileH * 0.22, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, y + tileH * 0.72 + liftY, tileW * 0.5, tileH * 0.23, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -485,54 +573,54 @@ function drawUnits(ctx, metrics, state, assets, clock) {
     ctx.strokeRect(bx - 1, by - 1, barW + 2, barH + 2);
 
     // Numeric HP pill to top-right
-    const hpText = unit.isBoss ? `BOSS ${unit.hp}` : `${unit.hp}`;
+    const hpText = unit.isBoss ? (unit.phaseTwo ? `BOSS P2 ${unit.hp}` : `BOSS ${unit.hp}`) : `${unit.hp}`;
     ctx.font = 'bold 10.5px system-ui, sans-serif';
     const pillW = Math.max(26, ctx.measureText(hpText).width + 10);
+    const pillLeft = x + tileW - pillW - 4;
     ctx.fillStyle = 'rgba(16, 11, 8, 0.92)';
-    ctx.fillRect(x + tileW - pillW - 4, y + 3, pillW, 16);
+    ctx.fillRect(pillLeft, y + 3, pillW, 16);
     ctx.strokeStyle = unit.faction === 'player'
       ? 'rgba(92, 198, 245, 0.8)'
       : unit.isBoss ? 'rgba(255, 168, 64, 0.95)' : 'rgba(244, 92, 74, 0.8)';
-    ctx.strokeRect(x + tileW - pillW - 4, y + 3, pillW, 16);
+    ctx.strokeRect(pillLeft, y + 3, pillW, 16);
     ctx.fillStyle = unit.isBoss ? '#ffd98a' : '#fff5e1';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(hpText, x + tileW - pillW * 0.5 - 4, y + 11.5);
+    ctx.fillText(hpText, pillLeft + pillW * 0.5, y + 11.5);
 
-    // Foreground badges (High Ground, Burn, Aegis Guard)
+    // Auto-wrapping foreground status badges so they never overlap the HP pill
     let badgeX = x + 4;
-    if (isHighGround) {
-      ctx.fillStyle = 'rgba(26, 18, 11, 0.92)';
-      ctx.fillRect(badgeX, y + 3, 40, 15);
-      ctx.strokeStyle = 'rgba(255, 214, 135, 0.75)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(badgeX, y + 3, 40, 15);
-      ctx.fillStyle = '#ffd57e';
-      ctx.font = 'bold 9.5px system-ui, sans-serif';
-      ctx.fillText('▲ +20%', badgeX + 20, y + 10.5);
-      badgeX += 43;
-    }
-    if (unit.burnTurns > 0) {
-      ctx.fillStyle = 'rgba(182, 54, 14, 0.95)';
-      ctx.fillRect(badgeX, y + 3, 34, 15);
-      ctx.fillStyle = '#ffd59c';
-      ctx.font = 'bold 9px system-ui, sans-serif';
-      ctx.fillText('BURN', badgeX + 17, y + 10.5);
-      badgeX += 37;
-    }
-    if (unit.shieldTurns > 0) {
-      ctx.fillStyle = 'rgba(34, 92, 132, 0.95)';
-      ctx.fillRect(badgeX, y + 3, 38, 15);
-      ctx.fillStyle = '#bae6ff';
-      ctx.font = 'bold 9px system-ui, sans-serif';
-      ctx.fillText('GUARD', badgeX + 19, y + 10.5);
-    }
+    let badgeY = y + 3;
+    const drawBadge = (label, w, bg, fg, border = null) => {
+      if (badgeY === y + 3 && badgeX + w > pillLeft - 3) {
+        badgeX = x + 4;
+        badgeY += 17;
+      }
+      ctx.fillStyle = bg;
+      ctx.fillRect(badgeX, badgeY, w, 15);
+      if (border) {
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(badgeX, badgeY, w, 15);
+      }
+      ctx.fillStyle = fg;
+      ctx.fillText(label, badgeX + w * 0.5, badgeY + 7.5);
+      badgeX += w + 3;
+    };
+
+    ctx.font = 'bold 9.5px system-ui, sans-serif';
+    if (isHighGround) drawBadge('▲ +20%', 40, 'rgba(26, 18, 11, 0.92)', '#ffd57e', 'rgba(255, 214, 135, 0.75)');
+    ctx.font = 'bold 9px system-ui, sans-serif';
+    if (unit.burnTurns > 0) drawBadge('BURN', 34, 'rgba(182, 54, 14, 0.95)', '#ffd59c');
+    if (unit.shieldTurns > 0) drawBadge('GUARD', 38, 'rgba(34, 92, 132, 0.95)', '#bae6ff');
 
     const intent = unit.faction === 'enemy' ? state.enemyIntents?.[unit.id] : null;
+    let iy = null;
+    let iw = 0;
     if (intent) {
-      const iy = badgeX > x + 4 ? y + 20 : y + 3;
+      iy = badgeX > x + 4 || badgeY > y + 3 ? badgeY + 17 : y + 3;
       ctx.font = 'bold 9.5px system-ui, sans-serif';
-      const iw = Math.max(40, ctx.measureText(intent.shortTag).width + 10);
+      iw = Math.max(40, ctx.measureText(intent.shortTag).width + 10);
       ctx.fillStyle = 'rgba(64, 16, 14, 0.92)';
       ctx.fillRect(x + 4, iy, iw, 15);
       ctx.strokeStyle = 'rgba(248, 118, 98, 0.85)';
@@ -540,6 +628,21 @@ function drawUnits(ctx, metrics, state, assets, clock) {
       ctx.strokeRect(x + 4, iy, iw, 15);
       ctx.fillStyle = '#ffd6ce';
       ctx.fillText(intent.shortTag, x + 4 + iw * 0.5, iy + 7.5);
+    }
+
+    if (state.grid[unit.row]?.[unit.col]?.erupting) {
+      const ew = 50;
+      const ex = x + tileW - ew - 4;
+      const shareIntentRow = iy !== null && iy > y + 19 && 4 + iw + 3 <= tileW - ew - 4;
+      const ey = shareIntentRow ? iy : by - 17;
+      ctx.fillStyle = 'rgba(72, 18, 8, 0.94)';
+      ctx.fillRect(ex, ey, ew, 15);
+      ctx.strokeStyle = '#ff8e42';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(ex, ey, ew, 15);
+      ctx.fillStyle = '#ffd6a1';
+      ctx.font = 'bold 9px system-ui, sans-serif';
+      ctx.fillText('ERUPT 1T', ex + ew * 0.5, ey + 7.5);
     }
 
     ctx.restore();
@@ -614,7 +717,7 @@ function drawFloatingCallouts(ctx, metrics, state) {
   for (const c of state.callouts) {
     const pt = tileToScreen(c.col, c.row, metrics);
     const alpha = c.sticky ? 1 : Math.max(0, Math.min(1, c.life / c.maxLife));
-    const py = pt.y - 16 - (c.offsetY || 0);
+    const py = Math.max(92, pt.y - 10 - (c.offsetY || 0));
     ctx.globalAlpha = alpha;
     ctx.font = '800 15.5px system-ui, sans-serif';
 

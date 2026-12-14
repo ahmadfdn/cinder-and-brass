@@ -23,7 +23,11 @@ export function renderPreviewCard(containerEl, state, viewW = 1280, viewH = 720)
     const lethalTag = hoverPreview.isLethalLikely ? '<span class="lethal-badge">LETHAL</span>' : '';
 
     let hpBlock = `<div class="preview-hp"><span>Area Strike</span><strong>AoE Zone</strong></div>`;
-    if (target) {
+    if (hoverPreview.kegChain && !target) {
+      const kc = hoverPreview.kegChain;
+      const foes = hoverPreview.targetsHitCount || 0;
+      hpBlock = `<div class="preview-hp"><span>Chain Detonation</span><strong>${kc.kegs.length} Keg${kc.kegs.length > 1 ? 's' : ''} • ${foes} Foe${foes === 1 ? '' : 's'}</strong></div>`;
+    } else if (target) {
       const remPct = Math.max(0, Math.min(100, (hoverPreview.projectedHpMin / target.maxHp) * 100));
       const dmgPct = Math.max(0, Math.min(100 - remPct, ((target.hp - hoverPreview.projectedHpMin) / target.maxHp) * 100));
       hpBlock = `
@@ -65,7 +69,7 @@ export function renderPreviewCard(containerEl, state, viewW = 1280, viewH = 720)
   containerEl.hidden = false;
 
   const cardW = 268;
-  const cardH = hoverPreview ? 156 : 84;
+  const cardH = hoverPreview ? 168 : 84;
   let left = hoverTile.col >= 6 ? x - cardW - 14 : x + metrics.tileW + 14;
   left = Math.max(18, Math.min(viewW - cardW - 18, left));
   let top = Math.max(92, Math.min(viewH - 166 - cardH, y + 6));

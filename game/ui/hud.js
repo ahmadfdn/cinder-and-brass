@@ -1,5 +1,5 @@
-// HUD renderer: Top Turn Order bar, Tactical Relics & Combat Feed Strip, Bottom Command dock,
-// Illustrated Campaign War-Table with Brass Relics & Difficulty, and Victory/Defeat summary.
+// HUD renderer: Top Turn Order bar, Tactical Relics & Combat Feed Strip, Bottom Command dock w/ Undo Move,
+// 6-Sector Canyon War-Table with 8 Brass Relics & Difficulty, and S-Rank Victory/Defeat summary.
 
 import { CAMPAIGN_STAGES } from '../engine/terrain.js';
 import { UNIT_CATALOG } from '../engine/units.js';
@@ -49,7 +49,7 @@ function renderTopBar(el, state) {
   el.innerHTML = `
     <div class="brand-cluster">
       <div class="brand-title">CINDER &amp; BRASS</div>
-      <div class="stage-meta">Stage ${stage.number}/3 • ${escapeHtml(stage.name)} • Turn ${turnNumber}${diffLabel}</div>
+      <div class="stage-meta">Stage ${stage.number}/${CAMPAIGN_STAGES.length} • ${escapeHtml(stage.name)} • Turn ${turnNumber}${diffLabel}</div>
     </div>
     <div class="turn-order-rail" aria-label="Turn Order">
       ${orderChips || '<span class="rail-empty">Expedition Standby</span>'}
@@ -68,7 +68,7 @@ function renderTacticalStrip(el, state) {
     ? relics.map((r) => `<span class="strip-relic" title="${escapeHtml(r.description)}">⚙ ${escapeHtml(r.name)} (${escapeHtml(r.shortTag)})</span>`).join('')
     : '<span class="strip-relic">No Brass Relics Equipped</span>';
 
-  const feedText = state.combatFeed || 'Select a blue tile to move or hover an enemy to preview damage & modifiers.';
+  const feedText = state.combatFeed || 'Select a blue tile to move or hover an enemy/keg to preview damage.';
   el.innerHTML = `
     <div class="strip-relics">${relicHtml}</div>
     <div class="strip-feed">${escapeHtml(feedText)}</div>
@@ -85,6 +85,7 @@ function renderBottomDock(el, state) {
   const isPlayerTurn = active.faction === 'player' && !state.aiBusy;
   const movePip = active.hasMoved ? 'done' : 'ready';
   const actPip = active.hasActed ? 'done' : 'ready';
+  const canUndo = isPlayerTurn && Boolean(state.moveUndoSnapshot) && !active.hasActed;
 
   const skillButtons = active.skills
     .map((skill, idx) => {
@@ -119,14 +120,13 @@ function renderBottomDock(el, state) {
     <div class="skill-rack">${skillButtons}</div>
     <div class="dock-right">
       <div class="terrain-legend">
-        <span class="leg-item leg-high">▲ High +20% DMG / +1 RNG</span>
-        <span class="leg-item leg-cover">■ Cover -30% Ranged</span>
+        <span class="leg-item leg-high">▲ High +20%</span>
+        <span class="leg-item leg-cover">■ Cover -30%</span>
         <span class="leg-item leg-ember">● Ember 8 Burn</span>
-        <span class="leg-item leg-chasm">✕ Chasm 24 Fall</span>
+        <span class="leg-item leg-chasm">◆ Keg 16 Blast</span>
       </div>
-      <button class="end-turn-btn" data-action="end-turn" ${!isPlayerTurn ? 'disabled' : ''}>
-        End Turn [Space]
-      </button>
+      <button class="hud-btn undo-btn" data-action="undo-move" ${!canUndo ? 'disabled' : ''}>Undo [Z]</button>
+      <button class="end-turn-btn" data-action="end-turn" ${!isPlayerTurn ? 'disabled' : ''}>End Turn [Space]</button>
     </div>
   `;
 }
@@ -136,8 +136,7 @@ function renderCampaignMap(el, state) {
     const unlocked = state.unlockedStages.includes(st.id);
     const cleared = state.clearedStages.includes(st.id);
     const current = state.stage.id === st.id;
-    const statusLabel = cleared ? 'Cleared' : unlocked ? (st.isBossStage ? 'Boss Unlocked' : 'Active Front') : 'Locked';
-    const enemies = st.enemySpawns.map((e) => e.name).join(', ');
+    const statusLabel = cleared ? 'Cleared' : unlocked ? (st.isBossStage ? 'Boss Unlocked' : 'Active') : 'Locked';
     const bossBadge = st.isBossStage
       ? `<img class="stage-boss-thumb" src="./assets/enemy-juggernaut.webp" alt="Furnace Juggernaut">`
       : '';
@@ -148,18 +147,16 @@ function renderCampaignMap(el, state) {
           <img class="stage-bg-img" src="${st.backdrop}" alt="${escapeHtml(st.name)}">
           ${bossBadge}
           <span class="stage-thumb-badge ${cleared ? 'cleared' : unlocked ? 'open' : ''}">${statusLabel}</span>
+          <span class="stage-par-pill">Par ${st.parTurns}T • +${st.rewardBonus}</span>
         </div>
         <div class="stage-card-body">
           <div class="stage-card-head">
-            <span class="stage-num">Stage ${st.number}${st.isBossStage ? ' • Boss Citadel' : ''}</span>
-            <span class="stage-par">Par ${st.parTurns}T • +${st.rewardBonus}</span>
+            <span class="stage-num">S${st.number}: ${escapeHtml(st.name)}</span>
+            <span class="stage-tag">${st.isBossStage ? 'Boss P2' : st.hasSmelterVents ? 'Vents' : 'Kegs'}</span>
           </div>
-          <h3>${escapeHtml(st.name)}</h3>
-          <p class="stage-sub">${escapeHtml(st.subtitle)}</p>
           <p class="stage-brief">${escapeHtml(st.briefing)}</p>
-          <div class="stage-intel">Hostiles: ${escapeHtml(enemies)}</div>
           <button class="deploy-btn" data-deploy-stage="${st.id}" ${unlocked ? '' : 'disabled'}>
-            ${current ? 'Deploy to Sector' : cleared ? 'Replay Sector' : unlocked ? 'Advance & Deploy' : 'Clear Prior Stage'}
+            ${current ? 'Deploy to Sector' : cleared ? 'Replay' : unlocked ? 'Deploy' : 'Locked'}
           </button>
         </div>
       </article>
@@ -198,14 +195,14 @@ function renderCampaignMap(el, state) {
       <div class="panel-header">
         <div>
           <h1>Canyon Expedition War-Table</h1>
-          <p class="panel-lead">Advance through 3 fortified canyon sectors to topple the Furnace Juggernaut inside Brass Furnace Citadel.</p>
+          <p class="panel-lead">Advance through ${CAMPAIGN_STAGES.length} fortified sectors to break the Furnace Juggernaut inside Brass Furnace Citadel.</p>
         </div>
         <div class="header-right-controls">
           <div class="diff-toggle" role="group" aria-label="Difficulty">
             <button class="diff-btn ${!isIronclad ? 'active' : ''}" data-difficulty="standard">Standard</button>
             <button class="diff-btn ${isIronclad ? 'active' : ''}" data-difficulty="ironclad">Ironclad (+20% HP)</button>
           </div>
-          <div class="campaign-progress">Sectors Cleared: ${state.clearedStages.length} / 3 • Total Score: ${state.campaignScore}</div>
+          <div class="campaign-progress">Sectors Cleared: ${state.clearedStages.length} / ${CAMPAIGN_STAGES.length} • Total Score: ${state.campaignScore}</div>
         </div>
       </div>
       <div class="stage-track">${stageCards}</div>
@@ -224,10 +221,8 @@ function renderSummaryScreen(el, state) {
   const survivors = state.units.filter((u) => u.faction === 'player' && u.alive);
   const totalShots = state.stats.shotsFired;
   const landedShots = state.stats.shotsHit + state.stats.shotsGrazed;
-  const accuracy = totalShots > 0
-    ? Math.round((landedShots / totalShots) * 100)
-    : 100;
-  const isFinalClear = isVictory && state.stage.id === 'stage-3';
+  const accuracy = totalShots > 0 ? Math.round((landedShots / totalShots) * 100) : 100;
+  const isFinalClear = isVictory && state.stage.number === CAMPAIGN_STAGES.length;
   const title = isVictory
     ? (isFinalClear ? 'Expedition Complete — Citadel Broken' : `${state.stage.name} Cleared`)
     : 'Squad Overrun — Sector Lost';
@@ -270,8 +265,8 @@ function renderSummaryScreen(el, state) {
         <div class="stat-box"><span>Expedition Score</span><strong>${state.stats.score}</strong></div>
         <div class="stat-box"><span>Enemies Defeated</span><strong>${state.stats.enemiesDefeated}</strong></div>
         <div class="stat-box"><span>Damage Dealt</span><strong>${state.stats.damageDealt}</strong></div>
-        <div class="stat-box"><span>Hazard &amp; Push DMG</span><strong>${state.stats.hazardDamage}</strong></div>
-        <div class="stat-box"><span>Tactical Pushes</span><strong>${state.stats.pushesLanded}</strong></div>
+        <div class="stat-box"><span>Hazard &amp; Keg DMG</span><strong>${state.stats.hazardDamage}</strong></div>
+        <div class="stat-box"><span>Pushes &amp; Blasts</span><strong>${state.stats.pushesLanded}P / ${state.stats.chainBlasts || 0}K</strong></div>
         <div class="stat-box"><span>Hit Rate</span><strong>${accuracy}% (${landedShots}/${totalShots})</strong></div>
       </div>
       <div class="survivors-row">${survivorChips || '<div class="none-left">No surviving squad members</div>'}</div>

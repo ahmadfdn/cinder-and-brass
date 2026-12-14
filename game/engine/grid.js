@@ -59,16 +59,17 @@ export function getUnitAt(units, col, row) {
   return units.find((u) => u.alive && u.col === col && u.row === row) ?? null;
 }
 
-export function computeReachableMoves(grid, units, unit) {
+export function computeReachableMoves(grid, units, unit, moveBonus = 0) {
   const reachable = new Map();
   if (!unit || !unit.alive || unit.hasMoved) return reachable;
 
+  const maxMove = unit.moveRange + moveBonus;
   const queue = [{ col: unit.col, row: unit.row, dist: 0, path: [] }];
   const bestDist = new Map([[tileKey(unit.col, unit.row), 0]]);
 
   while (queue.length > 0) {
     const cur = queue.shift();
-    if (cur.dist >= unit.moveRange) continue;
+    if (cur.dist >= maxMove) continue;
 
     for (const [dc, dr] of CARDINAL_DIRS) {
       const nc = cur.col + dc;
@@ -83,7 +84,7 @@ export function computeReachableMoves(grid, units, unit) {
       if (occupant && occupant.faction !== unit.faction) continue;
 
       const nextDist = cur.dist + meta.moveCost;
-      if (nextDist > unit.moveRange) continue;
+      if (nextDist > maxMove) continue;
 
       const key = tileKey(nc, nr);
       if (bestDist.has(key) && bestDist.get(key) <= nextDist) continue;
@@ -136,22 +137,23 @@ export function computeAttackTargets(grid, units, unit, skill) {
       result.inRangeTiles.add(key);
 
       const occupant = getUnitAt(units, col, row);
+      const isKeg = grid[row][col].terrain === 'keg';
       if (skill.targetType === 'self' && col === unit.col && row === unit.row) {
         result.targetableTiles.add(key);
       } else if (skill.targetType === 'ally' && occupant && occupant.faction === unit.faction) {
         result.targetableTiles.add(key);
       } else if (skill.targetType === 'enemy') {
-        if (occupant && occupant.faction !== unit.faction) {
+        if ((occupant && occupant.faction !== unit.faction) || isKeg) {
           result.targetableTiles.add(key);
         } else if (skill.aoeRadius > 0) {
-          // AoE skills can target any passable tile that catches at least one enemy
-          const hitsEnemy = units.some(
+          // AoE skills can target any passable tile catching an enemy or Cinder Keg
+          const hitsTarget = units.some(
             (other) =>
               other.alive &&
               other.faction !== unit.faction &&
               Math.max(Math.abs(other.col - col), Math.abs(other.row - row)) <= skill.aoeRadius
-          );
-          if (hitsEnemy) result.targetableTiles.add(key);
+          ) || getAoeFootprint(col, row, skill.aoeRadius).some((t) => grid[t.row][t.col].terrain === 'keg');
+          if (hitsTarget) result.targetableTiles.add(key);
         }
       }
     }
@@ -211,10 +213,56 @@ export function isFlankingTarget(units, attacker, defender) {
   );
 }
 
+export function computeKegChain(grid, seedCoords) {
+  const kegs = [];
+  const seenKegs = new Set();
+  const queue = [];
+  const links = [];
+
+  for (const seed of seedCoords) {
+    if (!inBounds(seed.col, seed.row) || grid[seed.row][seed.col].terrain !== 'keg') continue;
+    const k = tileKey(seed.col, seed.row);
+    if (!seenKegs.has(k)) {
+      seenKegs.add(k);
+      const node = { col: seed.col, row: seed.row };
+      kegs.push(node);
+      queue.push(node);
+    }
+  }
+
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dc === 0 && dr === 0) continue;
+        const nc = cur.col + dc;
+        const nr = cur.row + dr;
+        if (!inBounds(nc, nr) || grid[nr][nc].terrain !== 'keg') continue;
+        const nk = tileKey(nc, nr);
+        if (!seenKegs.has(nk)) {
+          seenKegs.add(nk);
+          const nextNode = { col: nc, row: nr };
+          kegs.push(nextNode);
+          queue.push(nextNode);
+          links.push({ fromCol: cur.col, fromRow: cur.row, toCol: nc, toRow: nr });
+        }
+      }
+    }
+  }
+
+  const blastMap = new Map();
+  for (const keg of kegs) {
+    for (const tile of getAoeFootprint(keg.col, keg.row, 1)) {
+      blastMap.set(tileKey(tile.col, tile.row), tile);
+    }
+  }
+  return { kegs, blastTiles: Array.from(blastMap.values()), links };
+}
+
 export function computePushOutcome(grid, units, originCol, originRow, targetUnit, distance) {
   if (!targetUnit || distance <= 0) return null;
-  let dCol = targetUnit.col - originCol;
-  let dRow = targetUnit.row - originRow;
+  const dCol = targetUnit.col - originCol;
+  const dRow = targetUnit.row - originRow;
   if (dCol === 0 && dRow === 0) return null;
 
   let stepC = 0;
@@ -243,6 +291,7 @@ export function computePushOutcome(grid, units, originCol, originRow, targetUnit
         effect: 'chasm',
         hazardDamage: getTileMeta('chasm').hazardDamage,
         label: 'CLIFF FALL!',
+        landsOnErupting: Boolean(grid[curRow][curCol].erupting),
       };
     }
 
@@ -258,6 +307,24 @@ export function computePushOutcome(grid, units, originCol, originRow, targetUnit
         effect: 'chasm',
         hazardDamage: getTileMeta('chasm').hazardDamage,
         label: 'CLIFF FALL!',
+        landsOnErupting: Boolean(grid[curRow][curCol].erupting),
+      };
+    }
+
+    if (nextTerrain === 'keg') {
+      return {
+        fromCol: targetUnit.col,
+        fromRow: targetUnit.row,
+        toCol: curCol,
+        toRow: curRow,
+        dirCol: stepC,
+        dirRow: stepR,
+        effect: 'keg',
+        kegCol: nextCol,
+        kegRow: nextRow,
+        hazardDamage: getTileMeta('keg').hazardDamage,
+        label: 'KEG BLAST!',
+        landsOnErupting: Boolean(grid[curRow][curCol].erupting),
       };
     }
 
@@ -274,6 +341,7 @@ export function computePushOutcome(grid, units, originCol, originRow, targetUnit
         collisionUnit: blocker,
         hazardDamage: 6,
         label: 'SLAMMED!',
+        landsOnErupting: Boolean(grid[curRow][curCol].erupting),
       };
     }
 
@@ -291,6 +359,7 @@ export function computePushOutcome(grid, units, originCol, originRow, targetUnit
         effect: 'ember',
         hazardDamage: getTileMeta('ember').hazardDamage,
         label: 'BURN!',
+        landsOnErupting: Boolean(grid[curRow][curCol].erupting),
       };
     }
   }
@@ -305,5 +374,6 @@ export function computePushOutcome(grid, units, originCol, originRow, targetUnit
     effect: 'clear',
     hazardDamage: 0,
     label: 'SHIELD PUSH!',
+    landsOnErupting: Boolean(grid[curRow][curCol].erupting),
   };
 }

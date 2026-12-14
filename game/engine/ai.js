@@ -1,6 +1,6 @@
 // Tactical enemy AI evaluating High Ground, Cover, hazard avoidance, and push opportunities.
 
-import { computeAttackTargets, computeReachableMoves, manhattanDist } from './grid.js';
+import { computeAttackTargets, computeReachableMoves, inBounds, manhattanDist } from './grid.js';
 import { computeCombatPreview } from './combat.js';
 import { getTileMeta } from './terrain.js';
 
@@ -28,7 +28,7 @@ export function chooseEnemyAction(state, enemy) {
       for (const key of targets.targetableTiles) {
         const [tCol, tRow] = key.split(',').map(Number);
         const preview = computeCombatPreview(state, simUnit, skill, tCol, tRow);
-        if (!preview) continue;
+        if (!preview || !preview.targetUnit) continue;
 
         let score = tileScore + preview.expectedDmg * (preview.hitChance / 100) * 1.4;
         if (preview.isLethalLikely) score += 60;
@@ -82,7 +82,7 @@ export function computeEnemyIntents(state) {
     );
     const simUnit = { ...enemy, col: plan.moveCol, row: plan.moveRow };
     const preview = computeCombatPreview(state, simUnit, plan.skill, plan.targetCol, plan.targetRow);
-    const icon = plan.skill.kind === 'melee' ? (plan.skill.push > 0 ? '🔨' : '⚔') : '🏹';
+    const icon = enemy.phaseTwo ? '🔥' : plan.skill.kind === 'melee' ? (plan.skill.push > 0 ? '🔨' : '⚔') : '🏹';
     intents[enemy.id] = {
       enemyId: enemy.id,
       skillName: plan.skill.name,
@@ -104,7 +104,19 @@ function evaluateTilePosition(grid, pos, enemy, players) {
   let score = 0;
   const meta = getTileMeta(pos.terrain);
   if (pos.terrain === 'ember') score -= 35;
+  if (grid[pos.row]?.[pos.col]?.erupting) score -= 40;
   if (pos.terrain === 'high_ground') score += 16;
+
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if (dc === 0 && dr === 0) continue;
+      const nc = pos.col + dc;
+      const nr = pos.row + dr;
+      if (inBounds(nc, nr) && grid[nr][nc].terrain === 'keg') {
+        score -= 14;
+      }
+    }
+  }
 
   const isRanged = enemy.skills.some((s) => s.kind === 'ranged');
   if (isRanged) {
