@@ -1,4 +1,4 @@
-// Floating live Combat Preview card & Terrain Inspection tooltip with viewport collision clamping.
+// Floating live Combat Preview card with projected HP bar & Terrain Inspection tooltip.
 
 import { getBoardMetrics, tileToScreen } from '../engine/grid.js';
 import { getTileMeta } from '../engine/terrain.js';
@@ -11,7 +11,7 @@ export function renderPreviewCard(containerEl, state, viewW = 1280, viewH = 720)
   }
 
   const metrics = getBoardMetrics(viewW, viewH);
-  const { x, y, cx } = tileToScreen(hoverTile.col, hoverTile.row, metrics);
+  const { x, y } = tileToScreen(hoverTile.col, hoverTile.row, metrics);
   const tileMeta = getTileMeta(state.grid[hoverTile.row][hoverTile.col].terrain);
 
   let html = '';
@@ -19,18 +19,32 @@ export function renderPreviewCard(containerEl, state, viewW = 1280, viewH = 720)
     const modBadges = hoverPreview.modifiers
       .map((m) => `<span class="mod-pill mod-${m.tone}">${escapeHtml(m.label)}</span>`)
       .join('');
-    const targetName = hoverPreview.targetUnit ? hoverPreview.targetUnit.name : 'Area Strike';
-    const hpInfo = hoverPreview.targetUnit
-      ? `<div class="preview-hp">
-           <span>${escapeHtml(targetName)}</span>
-           <strong>HP ${hoverPreview.targetUnit.hp} → ${hoverPreview.projectedHpMin}${hoverPreview.projectedHpMax !== hoverPreview.projectedHpMin ? `–${hoverPreview.projectedHpMax}` : ''}</strong>
-         </div>`
-      : `<div class="preview-hp"><span>${escapeHtml(targetName)}</span><strong>AoE Zone</strong></div>`;
+    const target = hoverPreview.targetUnit;
+    const lethalTag = hoverPreview.isLethalLikely ? '<span class="lethal-badge">LETHAL</span>' : '';
+
+    let hpBlock = `<div class="preview-hp"><span>Area Strike</span><strong>AoE Zone</strong></div>`;
+    if (target) {
+      const remPct = Math.max(0, Math.min(100, (hoverPreview.projectedHpMin / target.maxHp) * 100));
+      const dmgPct = Math.max(0, Math.min(100 - remPct, ((target.hp - hoverPreview.projectedHpMin) / target.maxHp) * 100));
+      hpBlock = `
+        <div class="preview-hp">
+          <span>${escapeHtml(target.name)}</span>
+          <strong>HP ${target.hp} → ${hoverPreview.projectedHpMin}${hoverPreview.projectedHpMax !== hoverPreview.projectedHpMin ? `–${hoverPreview.projectedHpMax}` : ''}</strong>
+        </div>
+        <div class="preview-hp-track">
+          <div class="preview-hp-rem" style="width:${remPct.toFixed(1)}%"></div>
+          <div class="preview-hp-dmg" style="width:${dmgPct.toFixed(1)}%"></div>
+        </div>
+      `;
+    }
 
     html = `
-      <div class="preview-kicker">${escapeHtml(hoverPreview.skillName)}</div>
+      <div class="preview-top-row">
+        <span class="preview-kicker">${escapeHtml(hoverPreview.skillName)}</span>
+        ${lethalTag}
+      </div>
       <div class="preview-headline">${escapeHtml(hoverPreview.summaryLine)}</div>
-      ${hpInfo}
+      ${hpBlock}
       <div class="preview-mods">${modBadges || '<span class="mod-pill mod-info">Clear Shot</span>'}</div>
     `;
   } else if (hoverUnit) {
@@ -50,9 +64,8 @@ export function renderPreviewCard(containerEl, state, viewW = 1280, viewH = 720)
   containerEl.innerHTML = html;
   containerEl.hidden = false;
 
-  // Smart positioning beside the hovered tile without overlapping top Turn Order bar, Bottom Dock, or aim arc
-  const cardW = 264;
-  const cardH = hoverPreview ? 132 : 84;
+  const cardW = 268;
+  const cardH = hoverPreview ? 152 : 84;
   let left = hoverTile.col >= 6 ? x - cardW - 14 : x + metrics.tileW + 14;
   left = Math.max(18, Math.min(viewW - cardW - 18, left));
   let top = Math.max(92, Math.min(viewH - 146 - cardH, y + 6));

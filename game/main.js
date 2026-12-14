@@ -547,31 +547,33 @@ function applyShotStage(shot) {
     updateHoverState();
     syncAllUi();
   } else if (shot === 'tactics-combo') {
-    // Shot 2: Mid-action Shield Push into Ember hazard + Cover Miss callout
-    startStage('stage-2', { screen: 'battle' });
-    state.turnNumber = 2;
-    state.stats.turnsTaken = 2;
+    // Shot 2: Boss Citadel mid-action Shield Push into Ember + Furnace Juggernaut + Cover Miss
+    startStage('stage-3', { screen: 'battle' });
+    state.turnNumber = 3;
+    state.stats.turnsTaken = 3;
     const warden = state.units.find((u) => u.classId === 'warden');
     const marksman = state.units.find((u) => u.classId === 'marksman');
     const alchemist = state.units.find((u) => u.classId === 'alchemist');
-    const brute = state.units.find((u) => u.id === 'enemy-raider-0');
-    const marauder = state.units.find((u) => u.id === 'enemy-raider-1');
-    const arbalestA = state.units.find((u) => u.id === 'enemy-arbalest-2');
+    const juggernaut = state.units.find((u) => u.isBoss);
+    const guard = state.units.find((u) => u.classId === 'raider');
+    const arbalest = state.units.find((u) => u.classId === 'arbalest');
 
-    warden.col = 2; warden.row = 1; warden.hp = 60;
-    marksman.col = 1; marksman.row = 2; marksman.hp = 48;
-    alchemist.col = 2; alchemist.row = 4; alchemist.hp = 52;
-    brute.col = 3; brute.row = 1; brute.hp = 38;
-    marauder.col = 5; marauder.row = 4; marauder.hp = 40;
-    arbalestA.col = 6; arbalestA.row = 0; arbalestA.hp = 32;
+    warden.col = 2; warden.row = 1; warden.hp = 60; warden.shieldTurns = 1;
+    marksman.col = 0; marksman.row = 2; marksman.hp = 48;
+    alchemist.col = 1; alchemist.row = 5; alchemist.hp = 52;
+    juggernaut.col = 5; juggernaut.row = 2; juggernaut.hp = 88;
+    guard.col = 3; guard.row = 1; guard.hp = 38;
+    arbalest.col = 7; arbalest.row = 0; arbalest.hp = 32;
 
     state.activeUnitId = warden.id;
-    const bash = warden.skills[1]; // Bulwark Bash (Push 1) -> pushes brute into (4,1) Ember!
-    const { events } = resolveSkillAction(state, warden, bash, brute.col, brute.row, createRng(19), 'hit');
-    addSkillVfx(warden, bash, brute.col, brute.row, true);
+    const bash = warden.skills[1]; // Bulwark Bash (Push 1) -> pushes Crucible Guard into (4,1) Ember!
+    const { events } = resolveSkillAction(state, warden, bash, guard.col, guard.row, createRng(19), 'hit');
+    addSkillVfx(warden, bash, guard.col, guard.row, true);
+    state.vfx.push({ kind: 'push', fromCol: 3, fromRow: 1, toCol: 4, toRow: 1, life: 999 });
+    state.vfx.push({ kind: 'ring', col: 4, row: 1, color: '#ff7b29', radius: 32, life: 999 });
     emitCombatEvents(events, true);
 
-    // Also stage a recent MISSED (COVER) callout on Marksman behind Stone Cover at (2,2)
+    // Recent deflected bolt behind Stone Cover at (1,2)
     emitCombatEvents([
       { type: 'miss', col: marksman.col, row: marksman.row, text: 'MISSED (COVER)', color: '#d4dce6' },
     ], true);

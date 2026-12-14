@@ -1,4 +1,5 @@
-// HUD renderer: Top Turn Order bar, Bottom Tactical Command dock, Campaign Map view, and Victory/Defeat summary.
+// HUD renderer: Top Turn Order bar, Bottom Tactical Command dock,
+// Illustrated Campaign War-Table, and Victory/Defeat summary with consistent stats.
 
 import { CAMPAIGN_STAGES } from '../engine/terrain.js';
 import { UNIT_CATALOG } from '../engine/units.js';
@@ -118,22 +119,30 @@ function renderCampaignMap(el, state) {
     const current = state.stage.id === st.id;
     const statusLabel = cleared ? 'Cleared' : unlocked ? (st.isBossStage ? 'Boss Unlocked' : 'Active Front') : 'Locked';
     const enemies = st.enemySpawns.map((e) => e.name).join(', ');
+    const bossBadge = st.isBossStage
+      ? `<img class="stage-boss-thumb" src="./assets/enemy-juggernaut.webp" alt="Furnace Juggernaut">`
+      : '';
+
     return `
       <article class="stage-card ${current ? 'current' : ''} ${unlocked ? '' : 'locked'}">
-        <div class="stage-card-head">
-          <span class="stage-num">Stage ${st.number}${st.isBossStage ? ' • Boss' : ''}</span>
-          <span class="stage-status ${cleared ? 'cleared' : unlocked ? 'open' : ''}">${statusLabel}</span>
+        <div class="stage-thumb">
+          <img class="stage-bg-img" src="${st.backdrop}" alt="${escapeHtml(st.name)}">
+          ${bossBadge}
+          <span class="stage-thumb-badge ${cleared ? 'cleared' : unlocked ? 'open' : ''}">${statusLabel}</span>
         </div>
-        <h3>${escapeHtml(st.name)}</h3>
-        <p class="stage-sub">${escapeHtml(st.subtitle)}</p>
-        <p class="stage-brief">${escapeHtml(st.briefing)}</p>
-        <div class="stage-intel">
-          <span>Hostiles: ${escapeHtml(enemies)}</span>
-          <span>Par: ${st.parTurns} Turns • +${st.rewardBonus} Score</span>
+        <div class="stage-card-body">
+          <div class="stage-card-head">
+            <span class="stage-num">Stage ${st.number}${st.isBossStage ? ' • Boss Citadel' : ''}</span>
+            <span class="stage-par">Par ${st.parTurns}T • +${st.rewardBonus}</span>
+          </div>
+          <h3>${escapeHtml(st.name)}</h3>
+          <p class="stage-sub">${escapeHtml(st.subtitle)}</p>
+          <p class="stage-brief">${escapeHtml(st.briefing)}</p>
+          <div class="stage-intel">Hostiles: ${escapeHtml(enemies)}</div>
+          <button class="deploy-btn" data-deploy-stage="${st.id}" ${unlocked ? '' : 'disabled'}>
+            ${current ? 'Deploy to Sector' : cleared ? 'Replay Sector' : unlocked ? 'Advance & Deploy' : 'Clear Prior Stage'}
+          </button>
         </div>
-        <button class="deploy-btn" data-deploy-stage="${st.id}" ${unlocked ? '' : 'disabled'}>
-          ${current ? 'Deploy to Sector' : cleared ? 'Replay Sector' : unlocked ? 'Advance & Deploy' : 'Clear Prior Stage'}
-        </button>
       </article>
     `;
   }).join('');
@@ -146,7 +155,7 @@ function renderCampaignMap(el, state) {
         <div class="squad-meta">
           <div class="squad-name">${escapeHtml(u.name)}</div>
           <div class="squad-role">${escapeHtml(u.role)} • ${u.maxHp} HP • Move ${u.moveRange}</div>
-          <div class="squad-skills">${u.skills.map((s) => escapeHtml(s.name)).join(' • ')}</div>
+          <div class="squad-skills">${u.skills.map((s) => `<span class="squad-skill-pill">${escapeHtml(s.name)}</span>`).join('')}</div>
         </div>
       </div>
     `)
@@ -156,8 +165,8 @@ function renderCampaignMap(el, state) {
     <div class="modal-panel campaign-panel">
       <div class="panel-header">
         <div>
-          <h1>Canyon Expedition Map</h1>
-          <p class="panel-lead">Advance through 3 fortified sectors to topple the Furnace Juggernaut inside Brass Furnace Citadel.</p>
+          <h1>Canyon Expedition War-Table</h1>
+          <p class="panel-lead">Advance through 3 fortified canyon sectors to topple the Furnace Juggernaut inside Brass Furnace Citadel.</p>
         </div>
         <div class="campaign-progress">Sectors Cleared: ${state.clearedStages.length} / 3 • Total Score: ${state.campaignScore}</div>
       </div>
@@ -181,23 +190,34 @@ function renderSummaryScreen(el, state) {
     ? (isFinalClear ? 'Expedition Complete — Citadel Broken' : `${state.stage.name} Cleared`)
     : 'Squad Overrun — Sector Lost';
 
+  const rankLabel = isVictory
+    ? (state.stats.turnsTaken <= state.stage.parTurns && survivors.length === 3 ? 'S-RANK TACTICIAN' : 'A-RANK VICTORY')
+    : 'REDEPLOY';
+
   const survivorChips = survivors
-    .map((u) => `
-      <div class="survivor-chip">
-        <img src="${u.sprite}" alt="${escapeHtml(u.name)}">
-        <div>
-          <div class="surv-name">${escapeHtml(u.name)}</div>
-          <div class="surv-hp">${u.hp}/${u.maxHp} HP Remaining</div>
+    .map((u) => {
+      const pct = Math.max(0, Math.min(100, Math.round((u.hp / u.maxHp) * 100)));
+      return `
+        <div class="survivor-chip">
+          <img src="${u.sprite}" alt="${escapeHtml(u.name)}">
+          <div class="surv-info">
+            <div class="surv-name">${escapeHtml(u.name)}</div>
+            <div class="surv-hp">${u.hp}/${u.maxHp} HP Remaining</div>
+            <div class="surv-hp-track"><div class="surv-hp-fill" style="width:${pct}%"></div></div>
+          </div>
         </div>
-      </div>
-    `)
+      `;
+    })
     .join('');
 
   const nextStage = CAMPAIGN_STAGES.find((s) => s.number === state.stage.number + 1);
 
   el.innerHTML = `
     <div class="modal-panel summary-panel ${isVictory ? 'win' : 'loss'}">
-      <div class="summary-banner">${isVictory ? 'VICTORY' : 'DEFEAT'}</div>
+      <div class="summary-top-badges">
+        <span class="summary-banner">${isVictory ? 'VICTORY' : 'DEFEAT'}</span>
+        <span class="summary-rank">${rankLabel}</span>
+      </div>
       <h1>${escapeHtml(title)}</h1>
       <p class="panel-lead">${isVictory
         ? `Hostile garrison neutralized in ${state.stats.turnsTaken} turns (Par ${state.stage.parTurns}).`

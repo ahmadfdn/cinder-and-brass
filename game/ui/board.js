@@ -1,15 +1,15 @@
-// Crisp HTML5 Canvas 2D battlefield renderer: terrain tiles, overlays, transparent sprites, HP bars, VFX, and floating callouts.
+// Rich Canvas 2D battlefield renderer: sculpted 3D terrain, translucent grid/overlays,
+// large transparent WebP unit silhouettes, unobstructed HP bars, combat VFX, and floating callouts.
 
 import { getBoardMetrics, getUnitAt, tileKey, tileToScreen } from '../engine/grid.js';
-import { getTileMeta } from '../engine/terrain.js';
 
 export function renderBattlefield(ctx, viewW, viewH, state, assets, clock) {
   const metrics = getBoardMetrics(viewW, viewH);
 
-  // 1. Backdrop illustration
+  // 1. Hand-painted Nano Banana backdrop
   const bgImg = assets.get(state.stage.backdrop);
   ctx.save();
-  ctx.fillStyle = '#1d1510';
+  ctx.fillStyle = '#18110d';
   ctx.fillRect(0, 0, viewW, viewH);
   if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
     const scale = Math.max(viewW / bgImg.naturalWidth, viewH / bgImg.naturalHeight);
@@ -17,53 +17,52 @@ export function renderBattlefield(ctx, viewW, viewH, state, assets, clock) {
     const dh = bgImg.naturalHeight * scale;
     ctx.drawImage(bgImg, (viewW - dw) * 0.5, (viewH - dh) * 0.5, dw, dh);
   }
-  // Soft atmospheric vignette keeping center arena bright and readable
   const vig = ctx.createRadialGradient(
     viewW * 0.5,
-    viewH * 0.5,
-    metrics.boardW * 0.25,
+    viewH * 0.48,
+    metrics.boardW * 0.28,
     viewW * 0.5,
     viewH * 0.5,
-    viewW * 0.72
+    viewW * 0.74
   );
-  vig.addColorStop(0, 'rgba(20, 14, 10, 0.14)');
-  vig.addColorStop(1, 'rgba(14, 9, 7, 0.56)');
+  vig.addColorStop(0, 'rgba(18, 12, 8, 0.08)');
+  vig.addColorStop(1, 'rgba(12, 8, 6, 0.48)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, viewW, viewH);
   ctx.restore();
 
-  // 2. Ambient canyon dust / furnace sparks
+  // 2. Atmospheric canyon dust / citadel furnace embers
   drawAmbientMotes(ctx, viewW, viewH, state.stage.theme, clock);
 
-  // 3. Tactical 9x6 grid tiles & terrain details
+  // 3. Tactical 9x6 grid tiles & sculpted 3D terrain
   drawGridTiles(ctx, metrics, state, clock);
 
-  // 4. Translucent Move (blue) & Attack (amber/red) overlays that keep terrain readable
+  // 4. Translucent Move (blue) & Attack (amber/red) overlays that keep terrain crisp
   drawRangeOverlays(ctx, metrics, state, clock);
 
-  // 5. Hover trajectory, AoE blast zone, & push destination indicator
+  // 5. Hover trajectory, AoE blast zone, & knockback push arrow
   drawHoverTargeting(ctx, metrics, state, clock);
 
-  // 6. Units sorted back-to-front by row so depth & HP bars never clip awkwardly
+  // 6. Units sorted back-to-front by row
   drawUnits(ctx, metrics, state, assets, clock);
 
-  // 7. Active projectile / burst VFX
+  // 7. Combat VFX (beams, shield shockwaves, ember bursts, ricochet sparks)
   drawVfx(ctx, metrics, state, clock);
 
-  // 8. Floating combat text callouts (damage, SHIELD PUSH!, BURN!, MISSED (COVER), GRAZED)
+  // 8. Floating combat text callouts (damage, SHIELD PUSH!, BURN!, CLIFF FALL!, MISSED (COVER))
   drawFloatingCallouts(ctx, metrics, state);
 }
 
 function drawAmbientMotes(ctx, viewW, viewH, theme, clock) {
   ctx.save();
-  const count = 24;
+  const count = 34;
   for (let i = 0; i < count; i++) {
-    const px = ((i * 197 + clock * (12 + (i % 4) * 5)) % (viewW + 40)) - 20;
-    const py = ((i * 113 - clock * (18 + (i % 3) * 8)) % viewH + viewH) % viewH;
-    const r = 1.2 + (i % 3) * 0.7;
+    const px = ((i * 197 + clock * (14 + (i % 4) * 5)) % (viewW + 40)) - 20;
+    const py = ((i * 113 - clock * (22 + (i % 3) * 9)) % viewH + viewH) % viewH;
+    const r = 1.3 + (i % 3) * 0.8;
     ctx.fillStyle = theme === 'citadel'
-      ? `rgba(255, 166, 72, ${0.22 + (i % 3) * 0.1})`
-      : `rgba(255, 224, 165, ${0.14 + (i % 3) * 0.08})`;
+      ? `rgba(255, 168, 68, ${0.28 + (i % 3) * 0.14})`
+      : `rgba(255, 224, 162, ${0.18 + (i % 3) * 0.1})`;
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
     ctx.fill();
@@ -76,8 +75,8 @@ function drawGridTiles(ctx, metrics, state, clock) {
   const { tileW, tileH, originX, originY, boardW, boardH } = metrics;
 
   ctx.save();
-  // Subtle stone-brass frame around the 9x6 tactical court
-  ctx.strokeStyle = 'rgba(240, 198, 130, 0.36)';
+  // Outer brass tactical frame
+  ctx.strokeStyle = 'rgba(244, 198, 120, 0.45)';
   ctx.lineWidth = 2;
   ctx.strokeRect(originX - 2, originY - 2, boardW + 4, boardH + 4);
 
@@ -93,101 +92,140 @@ function drawGridTiles(ctx, metrics, state, clock) {
 
       if (tile.terrain === 'sandstone') {
         ctx.fillStyle = (row + col) % 2 === 0
-          ? 'rgba(28, 22, 17, 0.24)'
-          : 'rgba(38, 29, 21, 0.31)';
+          ? 'rgba(24, 17, 12, 0.12)'
+          : 'rgba(36, 26, 18, 0.19)';
         ctx.fillRect(rx, ry, rw, rh);
       } else if (tile.terrain === 'high_ground') {
-        // Elevated brass-rimmed sandstone terrace
-        ctx.fillStyle = 'rgba(182, 132, 62, 0.42)';
-        ctx.fillRect(rx, ry - 4, rw, rh + 2);
-        ctx.fillStyle = 'rgba(245, 200, 118, 0.22)';
-        ctx.fillRect(rx + 3, ry - 1, rw - 6, rh - 6);
-        ctx.strokeStyle = 'rgba(255, 214, 135, 0.85)';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(rx + 1, ry - 3, rw - 2, rh);
-        // Only draw ground-level High Ground label when tile is empty; occupied tiles show it in drawUnits foreground
+        // Soft drop shadow onto lower court
+        ctx.fillStyle = 'rgba(10, 6, 4, 0.44)';
+        ctx.fillRect(rx + 2, ry + 3, rw - 2, rh + 1);
+        // Sculpted 8px front cliff lip
+        ctx.fillStyle = '#5e3f21';
+        ctx.fillRect(rx, ry + rh - 9, rw, 9);
+        ctx.strokeStyle = '#332010';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(rx, ry + rh - 9, rw, 9);
+        // Elevated top terrace deck
+        const hgGrad = ctx.createLinearGradient(rx, ry - 6, rx + rw, ry + rh - 8);
+        hgGrad.addColorStop(0, 'rgba(232, 182, 98, 0.52)');
+        hgGrad.addColorStop(1, 'rgba(176, 124, 54, 0.42)');
+        ctx.fillStyle = hgGrad;
+        ctx.fillRect(rx, ry - 6, rw, rh - 2);
+        ctx.strokeStyle = 'rgba(255, 224, 148, 0.92)';
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(rx + 1, ry - 5, rw - 2, rh - 4);
+
         if (!getUnitAt(state.units, col, row)) {
-          ctx.fillStyle = 'rgba(28, 20, 12, 0.78)';
-          ctx.fillRect(rx + 4, ry, 40, 15);
-          ctx.fillStyle = '#ffd57e';
+          ctx.fillStyle = 'rgba(22, 15, 9, 0.86)';
+          ctx.fillRect(rx + 4, ry - 2, 42, 15);
+          ctx.fillStyle = '#ffe08a';
           ctx.font = 'bold 10px system-ui, sans-serif';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
-          ctx.fillText('▲ +20%', rx + 7, ry + 7.5);
+          ctx.fillText('▲ +20%', rx + 7, ry + 5.5);
         }
       } else if (tile.terrain === 'cover') {
-        ctx.fillStyle = 'rgba(34, 28, 24, 0.44)';
+        ctx.fillStyle = 'rgba(24, 18, 14, 0.36)';
         ctx.fillRect(rx, ry, rw, rh);
-        // Sculpted sandstone & brass barricade block
-        const bw = rw * 0.68;
-        const bh = rh * 0.42;
+        // Sculpted 3D sandstone & brass barricade wall
+        const bw = rw * 0.74;
+        const bh = rh * 0.46;
         const bx = cx - bw * 0.5;
-        const by = cy - bh * 0.42;
-        ctx.fillStyle = '#5a4a3a';
-        ctx.fillRect(bx, by + 4, bw, bh);
-        ctx.fillStyle = '#8b7358';
-        ctx.fillRect(bx, by, bw, bh - 6);
-        ctx.strokeStyle = '#d4aa6a';
+        const by = cy - bh * 0.44;
+        // Ground shadow
+        ctx.fillStyle = 'rgba(8, 5, 4, 0.55)';
+        ctx.fillRect(bx + 3, by + 6, bw, bh);
+        // Front wall face
+        ctx.fillStyle = '#4c3c2e';
+        ctx.fillRect(bx, by + 4, bw, bh - 2);
+        // Top beveled masonry slab
+        const capG = ctx.createLinearGradient(bx, by, bx, by + bh - 8);
+        capG.addColorStop(0, '#9c8062');
+        capG.addColorStop(1, '#6d563f');
+        ctx.fillStyle = capG;
+        ctx.fillRect(bx, by, bw, bh - 8);
+        ctx.strokeStyle = '#dfb572';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(bx, by, bw, bh - 8);
+        // Masonry seam + brass shield boss
+        ctx.beginPath();
+        ctx.moveTo(cx, by);
+        ctx.lineTo(cx, by + bh - 8);
+        ctx.strokeStyle = 'rgba(34, 24, 16, 0.55)';
         ctx.lineWidth = 1.5;
-        ctx.strokeRect(bx, by, bw, bh - 6);
-        // Brass rivets on barricade
-        ctx.fillStyle = '#e7bd74';
-        ctx.fillRect(bx + 6, by + 5, 4, 4);
-        ctx.fillRect(bx + bw - 10, by + 5, 4, 4);
-        ctx.fillStyle = 'rgba(20, 16, 12, 0.82)';
-        ctx.fillRect(cx - 22, by + bh - 3, 44, 14);
-        ctx.fillStyle = '#cfe8ff';
+        ctx.stroke();
+        ctx.fillStyle = '#eec476';
+        ctx.fillRect(bx + 7, by + 5, 5, 5);
+        ctx.fillRect(bx + bw - 12, by + 5, 5, 5);
+
+        ctx.fillStyle = 'rgba(18, 14, 10, 0.9)';
+        ctx.fillRect(cx - 32, by + bh - 3, 64, 15);
+        ctx.strokeStyle = 'rgba(164, 212, 255, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx - 32, by + bh - 3, 64, 15);
+        ctx.fillStyle = '#cde8ff';
         ctx.font = 'bold 9.5px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('COVER', cx, by + bh + 4);
+        ctx.fillText('COVER -30%', cx, by + bh + 4.5);
       } else if (tile.terrain === 'ember') {
-        const pulse = 0.75 + 0.25 * Math.sin(clock * 4.2 + col * 0.9 + row);
-        ctx.fillStyle = 'rgba(44, 18, 10, 0.55)';
+        const pulse = 0.78 + 0.22 * Math.sin(clock * 4.4 + col * 1.1 + row);
+        ctx.fillStyle = 'rgba(36, 13, 7, 0.65)';
         ctx.fillRect(rx, ry, rw, rh);
-        const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw * 0.48);
-        grad.addColorStop(0, `rgba(255, 198, 76, ${0.72 * pulse})`);
-        grad.addColorStop(0.55, `rgba(242, 92, 28, ${0.58 * pulse})`);
-        grad.addColorStop(1, 'rgba(130, 30, 10, 0.15)');
+        const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, rw * 0.52);
+        grad.addColorStop(0, `rgba(255, 220, 108, ${0.82 * pulse})`);
+        grad.addColorStop(0.45, `rgba(244, 102, 28, ${0.72 * pulse})`);
+        grad.addColorStop(1, 'rgba(110, 22, 8, 0.25)');
         ctx.fillStyle = grad;
         ctx.fillRect(rx + 2, ry + 2, rw - 4, rh - 4);
-        ctx.strokeStyle = `rgba(255, 146, 56, ${0.75 * pulse})`;
-        ctx.lineWidth = 1.4;
+        // Glowing molten cracks
+        ctx.strokeStyle = `rgba(255, 232, 138, ${0.65 * pulse})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 22, cy + 8); ctx.lineTo(cx - 4, cy - 2); ctx.lineTo(cx + 18, cy + 10);
+        ctx.moveTo(cx - 6, cy - 2); ctx.lineTo(cx + 6, cy - 14);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 148, 54, ${0.85 * pulse})`;
+        ctx.lineWidth = 1.6;
         ctx.strokeRect(rx + 2, ry + 2, rw - 4, rh - 4);
-        ctx.fillStyle = 'rgba(26, 12, 8, 0.8)';
-        ctx.fillRect(rx + 4, ry + 3, 42, 14);
-        ctx.fillStyle = '#ffb36b';
+        ctx.fillStyle = 'rgba(24, 10, 6, 0.88)';
+        ctx.fillRect(rx + 4, ry + 3, 44, 14);
+        ctx.fillStyle = '#ffb86e';
         ctx.font = 'bold 9.5px system-ui, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillText('EMBER', rx + 8, ry + 10);
       } else if (tile.terrain === 'chasm') {
-        ctx.fillStyle = 'rgba(10, 8, 12, 0.84)';
+        const voidG = ctx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+        voidG.addColorStop(0, 'rgba(14, 9, 12, 0.88)');
+        voidG.addColorStop(1, 'rgba(7, 4, 7, 0.94)');
+        ctx.fillStyle = voidG;
         ctx.fillRect(rx, ry, rw, rh);
-        // Diagonal hazard hash indicating lethal cliff edge
-        ctx.strokeStyle = 'rgba(220, 88, 68, 0.34)';
+        // Jagged cliff rim on inner border
+        ctx.strokeStyle = 'rgba(232, 92, 68, 0.42)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(rx + 6, ry + rh - 6);
-        ctx.lineTo(rx + rw - 6, ry + 6);
-        ctx.moveTo(rx + 6, ry + rh * 0.5);
-        ctx.lineTo(rx + rw * 0.5, ry + 6);
-        ctx.moveTo(rx + rw * 0.5, ry + rh - 6);
-        ctx.lineTo(rx + rw - 6, ry + rh * 0.5);
+        ctx.moveTo(rx + 8, ry + rh - 8); ctx.lineTo(rx + rw - 8, ry + 8);
+        ctx.moveTo(rx + 8, ry + rh * 0.45); ctx.lineTo(rx + rw * 0.45, ry + 8);
+        ctx.moveTo(rx + rw * 0.55, ry + rh - 8); ctx.lineTo(rx + rw - 8, ry + rh * 0.55);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(244, 114, 88, 0.55)';
+        ctx.strokeStyle = 'rgba(244, 114, 88, 0.6)';
         ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
-        ctx.fillStyle = '#f29b8a';
+        ctx.fillStyle = '#f5a190';
         ctx.font = 'bold 9.5px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('CHASM', cx, cy);
+        ctx.fillText('CHASM 24', cx, cy);
       }
 
-      // Crisp 1px grid separation
-      ctx.strokeStyle = 'rgba(248, 219, 165, 0.22)';
-      ctx.lineWidth = 1;
+      // Crisp dark-etched + warm brass grid separator so tiles stay clear on sunlit stone
+      ctx.strokeStyle = 'rgba(26, 16, 10, 0.36)';
+      ctx.lineWidth = 1.4;
       ctx.strokeRect(x, y, tileW, tileH);
+      ctx.strokeStyle = 'rgba(255, 224, 155, 0.24)';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(x + 1, y + 1, tileW - 2, tileH - 2);
     }
   }
   ctx.restore();
@@ -196,22 +234,20 @@ function drawGridTiles(ctx, metrics, state, clock) {
 function drawRangeOverlays(ctx, metrics, state, clock) {
   const { reachableMoves, attackTargets, selectedSkill } = state;
   const { tileW, tileH } = metrics;
-  const pulse = 0.82 + 0.18 * Math.sin(clock * 4);
+  const pulse = 0.84 + 0.16 * Math.sin(clock * 4);
 
   ctx.save();
-  // Translucent blue movement overlay (never covers terrain details)
   if (reachableMoves) {
     for (const move of reachableMoves.values()) {
       const { x, y } = tileToScreen(move.col, move.row, metrics);
-      ctx.fillStyle = 'rgba(56, 152, 236, 0.2)';
+      ctx.fillStyle = 'rgba(34, 134, 236, 0.26)';
       ctx.fillRect(x + 3, y + 3, tileW - 6, tileH - 6);
-      ctx.strokeStyle = 'rgba(116, 198, 255, 0.72)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(130, 212, 255, 0.88)';
+      ctx.lineWidth = 1.8;
       ctx.strokeRect(x + 3, y + 3, tileW - 6, tileH - 6);
     }
   }
 
-  // Translucent amber/red attack range overlay
   if (attackTargets && selectedSkill) {
     const isHealOrBuff = selectedSkill.kind === 'heal' || selectedSkill.kind === 'buff';
     for (const key of attackTargets.inRangeTiles) {
@@ -220,21 +256,20 @@ function drawRangeOverlays(ctx, metrics, state, clock) {
       const isTargetable = attackTargets.targetableTiles.has(key);
 
       if (isHealOrBuff) {
-        ctx.fillStyle = isTargetable ? `rgba(74, 214, 146, ${0.26 * pulse})` : 'rgba(74, 214, 146, 0.1)';
+        ctx.fillStyle = isTargetable ? `rgba(74, 214, 146, ${0.28 * pulse})` : 'rgba(74, 214, 146, 0.12)';
         ctx.fillRect(x + 4, y + 4, tileW - 8, tileH - 8);
-        ctx.strokeStyle = isTargetable ? 'rgba(130, 245, 184, 0.9)' : 'rgba(110, 214, 160, 0.4)';
+        ctx.strokeStyle = isTargetable ? 'rgba(130, 245, 184, 0.94)' : 'rgba(110, 214, 160, 0.44)';
       } else {
-        ctx.fillStyle = isTargetable ? `rgba(244, 108, 46, ${0.28 * pulse})` : 'rgba(235, 134, 48, 0.12)';
+        ctx.fillStyle = isTargetable ? `rgba(238, 92, 34, ${0.32 * pulse})` : 'rgba(235, 128, 42, 0.16)';
         ctx.fillRect(x + 4, y + 4, tileW - 8, tileH - 8);
-        ctx.strokeStyle = isTargetable ? 'rgba(255, 168, 88, 0.92)' : 'rgba(245, 148, 66, 0.44)';
+        ctx.strokeStyle = isTargetable ? 'rgba(255, 178, 92, 0.96)' : 'rgba(245, 148, 66, 0.5)';
       }
       ctx.lineWidth = isTargetable ? 2 : 1;
       ctx.strokeRect(x + 4, y + 4, tileW - 8, tileH - 8);
 
       if (isTargetable) {
-        // Crisp targeting corner ticks on valid enemy/ally targets
-        const t = 9;
-        ctx.strokeStyle = isHealOrBuff ? '#9ffad0' : '#ffcf70';
+        const t = 10;
+        ctx.strokeStyle = isHealOrBuff ? '#9ffad0' : '#ffd275';
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         ctx.moveTo(x + 6, y + 6 + t); ctx.lineTo(x + 6, y + 6); ctx.lineTo(x + 6 + t, y + 6);
@@ -258,15 +293,13 @@ function drawHoverTargeting(ctx, metrics, state, clock) {
   const { tileW, tileH } = metrics;
 
   ctx.save();
-  // Hover tile highlight frame
-  ctx.strokeStyle = 'rgba(255, 240, 198, 0.85)';
+  ctx.strokeStyle = 'rgba(255, 240, 198, 0.88)';
   ctx.lineWidth = 2;
   ctx.strokeRect(x + 2, y + 2, tileW - 4, tileH - 4);
 
-  // Move path preview line
   if (reachableMoves && reachableMoves.has(key) && !hoverPreview) {
     const move = reachableMoves.get(key);
-    ctx.strokeStyle = 'rgba(135, 214, 255, 0.9)';
+    ctx.strokeStyle = 'rgba(135, 214, 255, 0.92)';
     ctx.lineWidth = 3;
     ctx.setLineDash([6, 5]);
     ctx.beginPath();
@@ -280,7 +313,6 @@ function drawHoverTargeting(ctx, metrics, state, clock) {
     ctx.setLineDash([]);
   }
 
-  // Attack arc, AoE footprint, and push arrow
   if (hoverPreview && selectedSkill) {
     for (const aoe of hoverPreview.aoeTiles) {
       const pt = tileToScreen(aoe.col, aoe.row, metrics);
@@ -289,24 +321,35 @@ function drawHoverTargeting(ctx, metrics, state, clock) {
     }
 
     const from = tileToScreen(activeUnit.col, activeUnit.row, metrics);
-    ctx.strokeStyle = selectedSkill.kind === 'heal' ? '#7ff5b4' : '#ffcf6e';
+    const arcColor = selectedSkill.kind === 'heal' ? '#7ff5b4' : '#ffd16e';
+    ctx.strokeStyle = selectedSkill.kind === 'heal' ? 'rgba(127, 245, 180, 0.35)' : 'rgba(255, 194, 86, 0.35)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(from.cx, from.cy - 18);
+    ctx.quadraticCurveTo((from.cx + cx) * 0.5, Math.min(from.cy, cy) - 46, cx, cy - 14);
+    ctx.stroke();
+
+    ctx.strokeStyle = arcColor;
     ctx.lineWidth = 2.6;
-    ctx.setLineDash([7, 5]);
+    ctx.setLineDash([8, 5]);
     ctx.lineDashOffset = -clock * 28;
     ctx.beginPath();
-    ctx.moveTo(from.cx, from.cy - 16);
-    ctx.quadraticCurveTo((from.cx + cx) * 0.5, Math.min(from.cy, cy) - 42, cx, cy - 12);
+    ctx.moveTo(from.cx, from.cy - 18);
+    ctx.quadraticCurveTo((from.cx + cx) * 0.5, Math.min(from.cy, cy) - 46, cx, cy - 14);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Target lock reticle ring
+    ctx.strokeStyle = arcColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 4, 22, 0, Math.PI * 2);
+    ctx.stroke();
 
     if (hoverPreview.pushOutcome) {
       const po = hoverPreview.pushOutcome;
       const pushFrom = tileToScreen(po.fromCol, po.fromRow, metrics);
-      const pushTo = tileToScreen(
-        po.fromCol + po.dirCol,
-        po.fromRow + po.dirRow,
-        metrics
-      );
+      const pushTo = tileToScreen(po.fromCol + po.dirCol, po.fromRow + po.dirRow, metrics);
       ctx.strokeStyle = po.effect === 'ember' || po.effect === 'chasm' ? '#ff6942' : '#73d9ff';
       ctx.lineWidth = 3.2;
       ctx.beginPath();
@@ -332,35 +375,47 @@ function drawUnits(ctx, metrics, state, assets, clock) {
     const isActive = unit.id === activeUnitId;
     const isHovered = hoverTile && hoverTile.col === unit.col && hoverTile.row === unit.row;
     const isHighGround = state.grid[unit.row]?.[unit.col]?.terrain === 'high_ground';
-    const liftY = isHighGround ? -6 : 0;
+    const liftY = isHighGround ? -7 : 0;
 
     ctx.save();
-    // Ground contact shadow + faction ring
-    ctx.fillStyle = 'rgba(10, 7, 5, 0.56)';
+    // Contact shadow & Boss molten floor aura
+    if (unit.isBoss) {
+      const bossGlow = ctx.createRadialGradient(cx, y + tileH * 0.72 + liftY, 4, cx, y + tileH * 0.72 + liftY, tileW * 0.48);
+      bossGlow.addColorStop(0, 'rgba(255, 136, 40, 0.5)');
+      bossGlow.addColorStop(1, 'rgba(255, 80, 20, 0)');
+      ctx.fillStyle = bossGlow;
+      ctx.beginPath();
+      ctx.ellipse(cx, y + tileH * 0.72 + liftY, tileW * 0.48, tileH * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(10, 6, 4, 0.62)';
     ctx.beginPath();
-    ctx.ellipse(cx, y + tileH * 0.78 + liftY, tileW * 0.28, tileH * 0.11, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, y + tileH * 0.76 + liftY, tileW * (unit.isBoss ? 0.36 : 0.3), tileH * 0.12, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (isActive) {
       const pulse = 1 + 0.06 * Math.sin(clock * 5.5);
       ctx.strokeStyle = '#ffd56a';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
-      ctx.ellipse(cx, y + tileH * 0.78 + liftY, tileW * 0.34 * pulse, tileH * 0.14 * pulse, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, y + tileH * 0.76 + liftY, tileW * 0.36 * pulse, tileH * 0.15 * pulse, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else {
-      ctx.strokeStyle = unit.faction === 'player' ? 'rgba(92, 198, 245, 0.8)' : 'rgba(244, 92, 74, 0.8)';
-      ctx.lineWidth = isHovered ? 2.4 : 1.6;
+      ctx.strokeStyle = unit.faction === 'player'
+        ? 'rgba(92, 198, 245, 0.85)'
+        : unit.isBoss ? 'rgba(255, 148, 52, 0.95)' : 'rgba(244, 92, 74, 0.85)';
+      ctx.lineWidth = isHovered || unit.isBoss ? 2.4 : 1.7;
       ctx.beginPath();
-      ctx.ellipse(cx, y + tileH * 0.78 + liftY, tileW * 0.31, tileH * 0.12, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, y + tileH * 0.76 + liftY, tileW * (unit.isBoss ? 0.38 : 0.32), tileH * 0.13, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Transparent WebP unit sprite
+    // Large crisp transparent WebP unit sprite
     const img = assets.get(unit.sprite);
-    const spriteSize = unit.isBoss ? tileH * 1.24 : tileH * 1.04;
+    const spriteSize = unit.isBoss ? tileH * 1.48 : tileH * 1.15;
     const drawX = cx - spriteSize * 0.5;
-    const drawY = y + tileH * 0.82 - spriteSize + liftY;
+    const drawY = y + tileH * 0.83 - spriteSize + liftY;
     if (img && img.complete && img.naturalWidth > 0) {
       ctx.drawImage(img, drawX, drawY, spriteSize, spriteSize);
     } else {
@@ -370,40 +425,42 @@ function drawUnits(ctx, metrics, state, assets, clock) {
       ctx.fill();
     }
 
-    // Compact, unobstructed HP bar anchored at bottom edge of tile (never covered by head/weapon)
-    const barW = Math.round(tileW * 0.76);
+    // Unobstructed HP bar anchored at bottom edge of tile
+    const barW = Math.round(tileW * 0.78);
     const barH = 8;
     const bx = Math.round(cx - barW * 0.5);
-    const by = Math.round(y + tileH - 13);
+    const by = Math.round(y + tileH - 12);
     const hpRatio = Math.max(0, Math.min(1, unit.hp / unit.maxHp));
 
-    ctx.fillStyle = 'rgba(15, 11, 9, 0.9)';
+    ctx.fillStyle = 'rgba(14, 10, 8, 0.92)';
     ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
     ctx.fillStyle = unit.faction === 'player' ? '#49c88a' : unit.isBoss ? '#ff9438' : '#e05344';
     ctx.fillRect(bx, by, Math.round(barW * hpRatio), barH);
-    ctx.strokeStyle = 'rgba(255, 232, 188, 0.55)';
+    ctx.strokeStyle = 'rgba(255, 232, 188, 0.6)';
     ctx.lineWidth = 1;
     ctx.strokeRect(bx - 1, by - 1, barW + 2, barH + 2);
 
-    // Numeric HP pill to top-right of unit tile
-    const hpText = `${unit.hp}`;
-    ctx.font = 'bold 11px system-ui, sans-serif';
-    const pillW = Math.max(24, ctx.measureText(hpText).width + 10);
-    ctx.fillStyle = 'rgba(18, 13, 10, 0.88)';
+    // Numeric HP pill to top-right
+    const hpText = unit.isBoss ? `BOSS ${unit.hp}` : `${unit.hp}`;
+    ctx.font = 'bold 10.5px system-ui, sans-serif';
+    const pillW = Math.max(26, ctx.measureText(hpText).width + 10);
+    ctx.fillStyle = 'rgba(16, 11, 8, 0.92)';
     ctx.fillRect(x + tileW - pillW - 4, y + 3, pillW, 16);
-    ctx.strokeStyle = unit.faction === 'player' ? 'rgba(92, 198, 245, 0.75)' : 'rgba(244, 92, 74, 0.75)';
+    ctx.strokeStyle = unit.faction === 'player'
+      ? 'rgba(92, 198, 245, 0.8)'
+      : unit.isBoss ? 'rgba(255, 168, 64, 0.95)' : 'rgba(244, 92, 74, 0.8)';
     ctx.strokeRect(x + tileW - pillW - 4, y + 3, pillW, 16);
-    ctx.fillStyle = '#fff5e1';
+    ctx.fillStyle = unit.isBoss ? '#ffd98a' : '#fff5e1';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(hpText, x + tileW - pillW * 0.5 - 4, y + 11.5);
 
-    // Status & High Ground badges (drawn above sprite so never occluded)
+    // Foreground badges (High Ground, Burn, Aegis Guard)
     let badgeX = x + 4;
     if (isHighGround) {
-      ctx.fillStyle = 'rgba(28, 20, 12, 0.9)';
+      ctx.fillStyle = 'rgba(26, 18, 11, 0.92)';
       ctx.fillRect(badgeX, y + 3, 40, 15);
-      ctx.strokeStyle = 'rgba(255, 214, 135, 0.7)';
+      ctx.strokeStyle = 'rgba(255, 214, 135, 0.75)';
       ctx.lineWidth = 1;
       ctx.strokeRect(badgeX, y + 3, 40, 15);
       ctx.fillStyle = '#ffd57e';
@@ -412,7 +469,7 @@ function drawUnits(ctx, metrics, state, assets, clock) {
       badgeX += 43;
     }
     if (unit.burnTurns > 0) {
-      ctx.fillStyle = 'rgba(180, 56, 14, 0.94)';
+      ctx.fillStyle = 'rgba(182, 54, 14, 0.95)';
       ctx.fillRect(badgeX, y + 3, 34, 15);
       ctx.fillStyle = '#ffd59c';
       ctx.font = 'bold 9px system-ui, sans-serif';
@@ -420,7 +477,7 @@ function drawUnits(ctx, metrics, state, assets, clock) {
       badgeX += 37;
     }
     if (unit.shieldTurns > 0) {
-      ctx.fillStyle = 'rgba(34, 92, 132, 0.94)';
+      ctx.fillStyle = 'rgba(34, 92, 132, 0.95)';
       ctx.fillRect(badgeX, y + 3, 38, 15);
       ctx.fillStyle = '#bae6ff';
       ctx.font = 'bold 9px system-ui, sans-serif';
@@ -438,6 +495,13 @@ function drawVfx(ctx, metrics, state) {
     if (fx.kind === 'beam') {
       const a = tileToScreen(fx.fromCol, fx.fromRow, metrics);
       const b = tileToScreen(fx.toCol, fx.toRow, metrics);
+      ctx.strokeStyle = 'rgba(108, 226, 255, 0.38)';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(a.cx, a.cy - 18);
+      ctx.lineTo(b.cx, b.cy - 18);
+      ctx.stroke();
+
       ctx.strokeStyle = fx.color || '#6ae2ff';
       ctx.lineWidth = fx.width || 4;
       ctx.beginPath();
@@ -447,10 +511,31 @@ function drawVfx(ctx, metrics, state) {
     } else if (fx.kind === 'ring') {
       const pt = tileToScreen(fx.col, fx.row, metrics);
       ctx.strokeStyle = fx.color || '#ff9b42';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.arc(pt.cx, pt.cy, fx.radius || 38, 0, Math.PI * 2);
+      ctx.arc(pt.cx, pt.cy, fx.radius || 40, 0, Math.PI * 2);
       ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 224, 146, 0.5)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(pt.cx, pt.cy, (fx.radius || 40) + 11, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (fx.kind === 'push') {
+      const a = tileToScreen(fx.fromCol, fx.fromRow, metrics);
+      const b = tileToScreen(fx.toCol, fx.toRow, metrics);
+      ctx.strokeStyle = '#73d9ff';
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([7, 4]);
+      ctx.beginPath();
+      ctx.moveTo(a.cx, a.cy);
+      ctx.lineTo(b.cx, b.cy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#73d9ff';
+      ctx.beginPath();
+      ctx.arc(b.cx, b.cy, 6, 0, Math.PI * 2);
+      ctx.fill();
     } else if (fx.kind === 'spark') {
       const pt = tileToScreen(fx.col, fx.row, metrics);
       ctx.fillStyle = fx.color || '#ffc56b';
@@ -471,13 +556,13 @@ function drawFloatingCallouts(ctx, metrics, state) {
   for (const c of state.callouts) {
     const pt = tileToScreen(c.col, c.row, metrics);
     const alpha = c.sticky ? 1 : Math.max(0, Math.min(1, c.life / c.maxLife));
-    const py = pt.y - 12 - (c.offsetY || 0);
+    const py = pt.y - 16 - (c.offsetY || 0);
     ctx.globalAlpha = alpha;
-    ctx.font = '800 16px system-ui, sans-serif';
+    ctx.font = '800 15.5px system-ui, sans-serif';
 
     const textW = ctx.measureText(c.text).width;
     const boxW = textW + 16;
-    ctx.fillStyle = 'rgba(18, 12, 9, 0.88)';
+    ctx.fillStyle = 'rgba(16, 11, 8, 0.92)';
     ctx.fillRect(pt.cx - boxW * 0.5, py - 12, boxW, 24);
     ctx.strokeStyle = c.color || '#ffd56a';
     ctx.lineWidth = 1.6;

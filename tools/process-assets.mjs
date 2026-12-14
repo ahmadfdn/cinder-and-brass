@@ -13,17 +13,17 @@ const ASSETS_DIR = join(ROOT, 'game', 'assets');
 const TMP_PROFILE = join(ROOT, 'tmp', `chrome-assets-${Date.now()}`);
 
 const BACKDROPS = [
-  { src: 'bg-sandstone-outpost.png', dst: 'bg-sandstone-outpost.webp', width: 1280, height: 720, quality: 0.86 },
-  { src: 'bg-brass-citadel.png', dst: 'bg-brass-citadel.webp', width: 1280, height: 720, quality: 0.86 },
+  { src: 'bg-sandstone-outpost.jpg', dst: 'bg-sandstone-outpost.webp', width: 1280, height: 720, quality: 0.84 },
+  { src: 'bg-brass-citadel.jpg', dst: 'bg-brass-citadel.webp', width: 1280, height: 720, quality: 0.84 },
 ];
 
 const SPRITES = [
-  { src: 'unit-warden.png', dst: 'unit-warden.webp', maxDim: 360 },
-  { src: 'unit-marksman.jpg', dst: 'unit-marksman.webp', maxDim: 360 },
-  { src: 'unit-alchemist.png', dst: 'unit-alchemist.webp', maxDim: 360 },
-  { src: 'enemy-raider.png', dst: 'enemy-raider.webp', maxDim: 360 },
-  { src: 'enemy-arbalest.jpg', dst: 'enemy-arbalest.webp', maxDim: 360 },
-  { src: 'enemy-juggernaut.jpg', dst: 'enemy-juggernaut.webp', maxDim: 420 },
+  { src: 'unit-warden.png', dst: 'unit-warden.webp', maxDim: 380 },
+  { src: 'unit-marksman.jpg', dst: 'unit-marksman.webp', maxDim: 380 },
+  { src: 'unit-alchemist.jpg', dst: 'unit-alchemist.webp', maxDim: 380 },
+  { src: 'enemy-raider.png', dst: 'enemy-raider.webp', maxDim: 380 },
+  { src: 'enemy-arbalest.jpg', dst: 'enemy-arbalest.webp', maxDim: 380 },
+  { src: 'enemy-juggernaut.jpg', dst: 'enemy-juggernaut.webp', maxDim: 440 },
 ];
 
 function findBrowser() {
